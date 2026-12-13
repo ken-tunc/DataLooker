@@ -7,6 +7,10 @@
 /// neither on its own. reqwest does not pick one either, so it is named here.
 pub fn client() -> reqwest::ClientBuilder {
     // Refused only when a provider is already installed, which is this one.
+    #[expect(
+        deprecated,
+        reason = "ring lacks post-quantum key exchange, but it is what sqlx and the OAuth client are built with"
+    )]
     let _ = rustls::crypto::ring::default_provider().install_default();
     reqwest::Client::builder()
 }

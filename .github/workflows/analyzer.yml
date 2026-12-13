@@ -63,7 +63,7 @@ jobs:
       # Bazelisk, which reads `.bazelversion`, and what was compiled before.
       # Caches are kept per branch and a pull request can read `main`'s, so it
       # is the runs on `main` that make a pull request's build a short one.
-      - uses: bazel-contrib/setup-bazel@0.19.1
+      - uses: bazel-contrib/setup-bazel@0.19.2
         with:
           bazelisk-cache: true
           disk-cache: analyzer-linux
@@ -142,7 +142,7 @@ jobs:
 
       # Kept on `main` by the build before this one, which is the one a
       # release can read.
-      - uses: bazel-contrib/setup-bazel@0.19.1
+      - uses: bazel-contrib/setup-bazel@0.19.2
         with:
           bazelisk-cache: true
           disk-cache: analyzer-macos
