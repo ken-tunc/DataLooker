@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
-      - uses: voidzero-dev/setup-vp@v1.22.0
+      - uses: voidzero-dev/setup-vp@v1.22.1
         with:
           cache: true
 
@@ -91,7 +91,7 @@ jobs:
 
       - run: cargo clippy --all-targets -- -D warnings
 
-      - uses: taiki-e/install-action@v2.90.16
+      - uses: taiki-e/install-action@v2.91.1
         with:
           tool: cargo-llvm-cov
 

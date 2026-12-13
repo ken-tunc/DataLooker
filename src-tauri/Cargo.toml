@@ -23,7 +23,7 @@ futures-util = { version = "0.3", default-features = false, features = ["alloc"]
 http = "1.6.0"
 http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["server", "http1"] }
-hyper-util = { version = "0.1.21", features = ["tokio", "server-auto"] }
+hyper-util = { version = "0.1.22", features = ["tokio", "server-auto"] }
 keyring-core = "1.1.0"
 pg_query = "18.1.0"
 # Reaches BigQuery's REST API, and fetches the BigQuery analyzer.
@@ -32,7 +32,7 @@ reqwest = { version = "0.13", default-features = false, features = [
   "query",
   "rustls-no-provider",
 ] }
-rmcp = { version = "3.12.1", features = ["server", "transport-streamable-http-server", "macros"] }
+rmcp = { version = "3.13.0", features = ["server", "transport-streamable-http-server", "macros"] }
 # Named so that ring is the one TLS crypto provider; see `http.rs`.
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 serde = { version = "1", features = ["derive"] }
@@ -85,6 +85,6 @@ nix = { version = "0.32", default-features = false, features = ["signal"] }
 apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
 
 [dev-dependencies]
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros"] }
 # The mock runtime, so that a test can send a command the way the window does.
 tauri = { version = "2", features = ["macos-private-api", "test"] }
