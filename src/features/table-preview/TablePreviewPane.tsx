@@ -1,10 +1,12 @@
 import { History, RotateCw } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
+import type { QueryColumn } from "../../bindings/QueryColumn";
 import { EmptyState } from "../../components/EmptyState";
 import { SqlInput } from "../../components/SqlInput";
 import { ViewSwitch } from "../../components/ViewSwitch";
 import { describeError, IpcError } from "../../lib/invoke";
 import { useDriver, useTimeZone } from "../connections/hooks";
+import { filterSuggestions } from "./filterWords";
 import { ResultGrid } from "../query/ResultGrid";
 import type { TableView } from "../tabs/tabs";
 import { type TableTab, useRefreshTable, useTablePreview, useTableShape } from "./hooks";
@@ -52,12 +54,27 @@ export function TablePreviewPane({ connectionId, tab, hidden, onView, onUnsaved 
   const { refresh, refreshing } = useRefreshTable(connectionId, tab.schema, tab.table);
   // Applied on submit: half a predicate is a syntax error.
   const [draft, setDraft] = useState(tab.filter);
+  const driver = useDriver(connectionId);
   // Only BigQuery keeps a table's past.
-  const keepsPast = useDriver(connectionId) === "bigquery";
+  const keepsPast = driver === "bigquery";
   const [traveling, setTraveling] = useState(tab.asOf !== null);
   const timeZone = useTimeZone(connectionId);
 
   const page = preview.data;
+  // The filter offers the columns the page already holds, so completing it
+  // asks nothing of the server, which on BigQuery would be billed. They are
+  // kept through a page that failed, which is when the filter is being fixed.
+  // Until a page arrives, as when a tab reopens with a filter that fails,
+  // the table's shape names them where the driver can read it.
+  const [pageColumns, setPageColumns] = useState<readonly QueryColumn[] | null>(null);
+  if (page && page.result.columns !== pageColumns) setPageColumns(page.result.columns);
+  const columns: readonly QueryColumn[] =
+    pageColumns ??
+    Object.entries(shape.data?.types ?? {}).map(([name, type_name]) => ({
+      name,
+      type_name,
+      instant: false,
+    }));
   const {
     shown,
     pageEditable,
@@ -124,6 +141,9 @@ export function TablePreviewPane({ connectionId, tab, hidden, onView, onUnsaved 
                 placeholder="WHERE …"
                 value={draft}
                 onChange={setDraft}
+                suggest={(text, cursor, explicit) =>
+                  filterSuggestions(text, cursor, explicit, columns, driver)
+                }
               />
               <button type="submit" className="btn btn-sm btn-soft">
                 Filter
