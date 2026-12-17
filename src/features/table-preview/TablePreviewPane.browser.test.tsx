@@ -297,7 +297,7 @@ describe("TablePreviewPane", () => {
   it("colours the filter as SQL and applies it on submit", async () => {
     const { screen, onView } = await preview();
 
-    await screen.getByRole("textbox", { name: "Filter" }).fill("note IS NULL");
+    await screen.getByRole("combobox", { name: "Filter" }).fill("note IS NULL");
 
     // The class Monaco gave each word, which names its colour.
     const colours = () =>
@@ -313,6 +313,86 @@ describe("TablePreviewPane", () => {
 
     await userEvent.keyboard("{Enter}");
     expect(onView).toHaveBeenCalledWith({ filter: "note IS NULL" });
+  });
+
+  it("offers the table's columns and keywords as the filter is typed", async () => {
+    const { screen, onView } = await preview();
+    await expect.element(screen.getByText("Ada")).toBeVisible();
+    const filter = screen.getByRole("combobox", { name: "Filter" });
+
+    await filter.click();
+    await userEvent.keyboard("n");
+    const options = screen.getByRole("listbox", { name: "Filter suggestions" }).getByRole("option");
+    await expect
+      .poll(() => options.elements().map((option) => option.textContent))
+      .toEqual(["nameTEXT", "noteTEXT", "NOTkeyword", "NULLkeyword"]);
+
+    // ⌃N moves down, as in any macOS text field; Enter takes the word rather
+    // than applying the filter.
+    await userEvent.keyboard("{Control>}n{/Control}{Enter}");
+    await expect.element(filter).toHaveValue("note");
+    expect(onView).not.toHaveBeenCalled();
+    await expect.element(screen.getByRole("listbox")).not.toBeInTheDocument();
+
+    await userEvent.keyboard(" is n");
+    await screen.getByRole("option", { name: /^NULL/ }).click();
+    await expect.element(filter).toHaveValue("note is NULL");
+
+    await userEvent.keyboard("{Enter}");
+    expect(onView).toHaveBeenCalledWith({ filter: "note is NULL" });
+  });
+
+  it("applies a word typed out in full on Enter, though longer ones start with it", async () => {
+    const { screen, onView } = await preview();
+    await expect.element(screen.getByText("Ada")).toBeVisible();
+
+    await screen.getByRole("combobox", { name: "Filter" }).click();
+    // `NOT` is a word of its own, and `note` starts with it.
+    await userEvent.keyboard("id > 1 AND not");
+    await expect.element(screen.getByRole("option", { name: /^note/ })).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+
+    expect(onView).toHaveBeenCalledWith({ filter: "id > 1 AND not" });
+  });
+
+  it("closes the suggestions when the caret moves away", async () => {
+    const { screen } = await preview();
+    await expect.element(screen.getByText("Ada")).toBeVisible();
+
+    await screen.getByRole("combobox", { name: "Filter" }).click();
+    await userEvent.keyboard("id > 1 AND n");
+    await expect.element(screen.getByRole("listbox")).toBeVisible();
+    await userEvent.keyboard("{Control>}a{/Control}");
+
+    await expect.element(screen.getByRole("listbox")).not.toBeInTheDocument();
+  });
+
+  it("offers the columns of the table's shape when no page could be read", async () => {
+    const { ipc, screen } = await preview({
+      preview_table: () => {
+        throw { kind: "Query", message: 'column "nme" does not exist' };
+      },
+    });
+    await expect.poll(() => ipc.sent("preview_table")).toBeDefined();
+
+    await screen.getByRole("combobox", { name: "Filter" }).click();
+    await userEvent.keyboard("na");
+
+    await expect.element(screen.getByRole("option", { name: /^name/ })).toBeVisible();
+  });
+
+  it("closes the suggestions on Escape and keeps what was typed", async () => {
+    const { screen } = await preview();
+    await expect.element(screen.getByText("Ada")).toBeVisible();
+    const filter = screen.getByRole("combobox", { name: "Filter" });
+
+    await filter.click();
+    await userEvent.keyboard("na");
+    await expect.element(screen.getByRole("option", { name: /^name/ })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+
+    await expect.element(screen.getByRole("listbox")).not.toBeInTheDocument();
+    await expect.element(filter).toHaveValue("na");
   });
 });
 

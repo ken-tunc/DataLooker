@@ -51,7 +51,8 @@ PostgreSQL and BigQuery.
   its name. Everything is filterable by name, and day-named tables such as
   `events_20250101` are folded into one row. Opening a routine shows the statement that
   would make it, which can be copied into a query tab to edit.
-- **Tables** — rows with filter, sort and paging. A PostgreSQL table also shows the
+- **Tables** — rows with filter, sort and paging; the filter completes the table's columns
+  and SQL keywords. A PostgreSQL table also shows the
   `CREATE` statement with its comments, indexes and triggers, and one with a primary key
   can be edited in place. A BigQuery table can be read as it was at any point in its
   time-travel window, after showing what the query would scan.
