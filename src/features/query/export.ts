@@ -99,7 +99,8 @@ function literal(cell: unknown, typeName: string): string {
   const json = /^jsonb?(\[\])?$/i.test(typeName);
   if (array && Array.isArray(cell)) return quoted(arrayLiteral(cell, json));
   // A document may be a bare string, which only its JSON form tells from text.
-  if (json) return quoted(JSON.stringify(cell));
+  // An array that came as a string is already PostgreSQL's literal.
+  if (json && !array) return quoted(JSON.stringify(cell));
   if (typeof cell === "number") return String(cell);
   if (typeof cell === "boolean") return cell ? "TRUE" : "FALSE";
   return quoted(formatCell(cell));
@@ -219,6 +220,14 @@ if (import.meta.vitest) {
       expect(toInsert(target, block)).toContain(
         `  ('{"a \\"b\\"",NULL,"c\\\\d"}', '{"{\\"k\\":1}","\\"s\\""}', '{{"1","2"},{"3","4"}}');`,
       );
+    });
+
+    it("writes an array the server wrote out as it came", () => {
+      const block = {
+        columns: [column("docs", "JSONB[]"), column("tags", "text[]")],
+        rows: [['[0:0]={"\\"s\\""}', "[0:1]={a,b}"]],
+      };
+      expect(toInsert(target, block)).toContain(`  ('[0:0]={"\\"s\\""}', '[0:1]={a,b}');`);
     });
 
     it("writes a document the reader typed as they typed it", () => {

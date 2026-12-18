@@ -196,7 +196,8 @@ fn text(bytes: &[u8]) -> Result<Value, String> {
 }
 
 /// A `"char"` holds a byte, not a character, so one past ASCII is written in
-/// octal, as PostgreSQL writes it and reads it back.
+/// octal, as PostgreSQL 15 and later write it and read it back. An older
+/// server reads only the backslash, so there such a key names no row.
 fn one_byte(bytes: &[u8]) -> Result<String, String> {
     Ok(match exact::<1>(bytes)? {
         [0] => String::new(),
@@ -207,7 +208,8 @@ fn one_byte(bytes: &[u8]) -> Result<String, String> {
 
 /// Nested arrays for each dimension. One that does not count from 1 is
 /// written out as PostgreSQL writes it, since JSON has nowhere to keep where
-/// its subscripts start.
+/// its subscripts start; so is a document array of more than one dimension,
+/// since its documents may be JSON arrays themselves.
 fn array(mut bytes: &[u8], builtin: Builtin) -> Result<Value, String> {
     let dimensions = i32::from_be_bytes(take(&mut bytes)?);
     // Whether any element is null, then the element type's OID.
@@ -229,28 +231,36 @@ fn array(mut bytes: &[u8], builtin: Builtin) -> Result<Value, String> {
     if lengths.is_empty() {
         return Ok(Value::Array(Vec::new()));
     }
-    let nested = elements(&mut bytes, &lengths, builtin)?;
-    if !shifted {
-        return Ok(nested);
+    let documents = matches!(builtin, Builtin::Json | Builtin::Jsonb);
+    if !shifted && !(documents && lengths.len() > 1) {
+        return elements(&mut bytes, &lengths, builtin);
     }
-    let mut literal = bounds + "=";
-    array_literal(&nested, lengths.len(), builtin, &mut literal);
+    let mut literal = if shifted { bounds + "=" } else { String::new() };
+    array_literal(&mut bytes, &lengths, builtin, &mut literal)?;
     Ok(Value::String(literal))
+}
+
+/// The next element's bytes, or `None` for a null one.
+fn element<'a>(bytes: &mut &'a [u8]) -> Result<Option<&'a [u8]>, String> {
+    let size = i32::from_be_bytes(take(bytes)?);
+    if size == -1 {
+        return Ok(None);
+    }
+    let size = usize::try_from(size).map_err(|e| e.to_string())?;
+    if bytes.len() < size {
+        return Err("the array ends early".into());
+    }
+    let (element, rest) = bytes.split_at(size);
+    *bytes = rest;
+    Ok(Some(element))
 }
 
 fn elements(bytes: &mut &[u8], lengths: &[i32], builtin: Builtin) -> Result<Value, String> {
     let Some((&length, inner)) = lengths.split_first() else {
-        let size = i32::from_be_bytes(take(bytes)?);
-        if size == -1 {
-            return Ok(Value::Null);
-        }
-        let size = usize::try_from(size).map_err(|e| e.to_string())?;
-        if bytes.len() < size {
-            return Err("the array ends early".into());
-        }
-        let (element, rest) = bytes.split_at(size);
-        *bytes = rest;
-        return scalar(element, builtin);
+        return match element(bytes)? {
+            Some(element) => scalar(element, builtin),
+            None => Ok(Value::Null),
+        };
     };
     (0..length)
         .map(|_| elements(bytes, inner, builtin))
@@ -259,37 +269,48 @@ fn elements(bytes: &mut &[u8], lengths: &[i32], builtin: Builtin) -> Result<Valu
 }
 
 /// PostgreSQL's array notation, quoting an element only where it would
-/// otherwise be misread, as PostgreSQL does. `dimensions` tells an array of
-/// elements from an element that is a JSON array.
-fn array_literal(value: &Value, dimensions: usize, builtin: Builtin, out: &mut String) {
-    if let (Some(inner), Value::Array(items)) = (dimensions.checked_sub(1), value) {
-        out.push('{');
-        for (index, item) in items.iter().enumerate() {
-            if index > 0 {
-                out.push(',');
-            }
-            array_literal(item, inner, builtin, out);
-        }
-        out.push('}');
-        return;
-    }
-    let element = match value {
-        Value::Null => {
+/// otherwise be misread, as PostgreSQL does. It is written from the wire
+/// rather than from decoded JSON, where a null element and a document that is
+/// JSON's `null` are one value.
+fn array_literal(
+    bytes: &mut &[u8],
+    lengths: &[i32],
+    builtin: Builtin,
+    out: &mut String,
+) -> Result<(), String> {
+    let Some((&length, inner)) = lengths.split_first() else {
+        let Some(element) = element(bytes)? else {
             out.push_str("NULL");
-            return;
-        }
-        Value::String(text) if !matches!(builtin, Builtin::Json | Builtin::Jsonb) => text.clone(),
-        Value::Bool(true) if matches!(builtin, Builtin::Bool) => "t".into(),
-        Value::Bool(false) if matches!(builtin, Builtin::Bool) => "f".into(),
-        other => other.to_string(),
+            return Ok(());
+        };
+        let element = match scalar(element, builtin)? {
+            Value::String(text) if !matches!(builtin, Builtin::Json | Builtin::Jsonb) => text,
+            Value::Bool(true) if matches!(builtin, Builtin::Bool) => "t".into(),
+            Value::Bool(false) if matches!(builtin, Builtin::Bool) => "f".into(),
+            other => other.to_string(),
+        };
+        quote_element(&element, out);
+        return Ok(());
     };
+    out.push('{');
+    for index in 0..length {
+        if index > 0 {
+            out.push(',');
+        }
+        array_literal(bytes, inner, builtin, out)?;
+    }
+    out.push('}');
+    Ok(())
+}
+
+fn quote_element(element: &str, out: &mut String) {
     let quoted = element.is_empty()
         || element.eq_ignore_ascii_case("NULL")
         || element.chars().any(|c| {
             matches!(c, '{' | '}' | ',' | '"' | '\\') || c.is_ascii_whitespace() || c == '\x0b'
         });
     if !quoted {
-        out.push_str(&element);
+        out.push_str(element);
         return;
     }
     out.push('"');
@@ -585,25 +606,79 @@ mod tests {
         assert!(numeric(&numeric_bytes(0, 0, &[1])[..9]).is_err());
     }
 
+    /// An array's wire form: each dimension's length and lower bound, then
+    /// each element's size and bytes, `None` for a null one.
+    fn array_bytes(dimensions: &[(i32, i32)], elements: &[Option<&[u8]>]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend((dimensions.len() as i32).to_be_bytes());
+        bytes.extend([0; 8]);
+        for (length, lower) in dimensions {
+            bytes.extend(length.to_be_bytes());
+            bytes.extend(lower.to_be_bytes());
+        }
+        for element in elements {
+            match element {
+                Some(element) => {
+                    bytes.extend((element.len() as i32).to_be_bytes());
+                    bytes.extend(*element);
+                }
+                None => bytes.extend((-1i32).to_be_bytes()),
+            }
+        }
+        bytes
+    }
+
     #[test]
     fn an_array_element_is_quoted_only_where_it_would_be_misread() {
-        let written = |value: Value, dimensions, builtin| {
-            let mut out = String::new();
-            array_literal(&value, dimensions, builtin, &mut out);
-            out
-        };
+        let words: [Option<&[u8]>; 8] = [
+            Some(b"a"),
+            Some(b""),
+            Some(b"null"),
+            Some(br#"x"y\z"#),
+            Some(b"{"),
+            Some(b" "),
+            None,
+            Some("é".as_bytes()),
+        ];
         assert_eq!(
-            written(
-                json!([["a", "", "null", "x\"y\\z"], ["{", " ", null, "é"]]),
-                2,
-                Builtin::Text
-            ),
-            r#"{{a,"","null","x\"y\\z"},{"{"," ",NULL,é}}"#
+            array(&array_bytes(&[(2, 0), (4, 1)], &words), Builtin::Text).unwrap(),
+            json!(r#"[0:1][1:4]={{a,"","null","x\"y\\z"},{"{"," ",NULL,é}}"#)
         );
-        assert_eq!(written(json!([true, false]), 1, Builtin::Bool), "{t,f}");
         assert_eq!(
-            written(json!([{"a": 1}, "s", [1, 2]]), 1, Builtin::Jsonb),
-            r#"{"{\"a\":1}","\"s\"","[1,2]"}"#
+            array(
+                &array_bytes(&[(2, 0)], &[Some(&[1]), Some(&[0])]),
+                Builtin::Bool
+            )
+            .unwrap(),
+            json!("[0:1]={t,f}")
+        );
+    }
+
+    #[test]
+    fn a_document_array_of_more_than_one_dimension_is_written_out() {
+        let documents: [Option<&[u8]>; 4] = [
+            Some(b"\x01{\"a\": 1}"),
+            Some(b"\x01\"s\""),
+            Some(b"\x01[1, 2]"),
+            Some(b"\x01null"),
+        ];
+        // Read as JSON, a document that is an array would pass for a dimension.
+        assert_eq!(
+            array(&array_bytes(&[(2, 1), (2, 1)], &documents), Builtin::Jsonb).unwrap(),
+            json!(r#"{{"{\"a\":1}","\"s\""},{"[1,2]","null"}}"#)
+        );
+        // A null element is not JSON's `null`.
+        assert_eq!(
+            array(
+                &array_bytes(&[(2, 0)], &[None, Some(b"\x01null")]),
+                Builtin::Jsonb
+            )
+            .unwrap(),
+            json!(r#"[0:1]={NULL,"null"}"#)
+        );
+        assert_eq!(
+            array(&array_bytes(&[(2, 1)], &documents[2..]), Builtin::Jsonb).unwrap(),
+            json!([[1, 2], null])
         );
     }
 
