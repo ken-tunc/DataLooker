@@ -197,9 +197,7 @@ function Avatar({ connection, selected, onSelect, running }: EntryProps & { runn
       aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
       // As tall as two lines of name, so every tile is one size, which dragging relies on;
       // a one-line name is centred rather than left with an empty line below it.
-      className={`flex h-19 flex-col items-center justify-center gap-1 px-1 ${selected ? "menu-active" : ""} ${
-        connection.production ? "ring-error ring-1 ring-inset" : ""
-      }`}
+      className={`flex h-19 flex-col items-center justify-center gap-1 px-1 ${selected ? "menu-active" : ""}`}
       onClick={onSelect}
     >
       <div className={`avatar ${running ? "avatar-online" : ""}`}>
