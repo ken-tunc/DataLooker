@@ -702,6 +702,108 @@ mod live {
         );
     }
 
+    /// A save names a row by the text its key was shown as, so that text has
+    /// to be one the key's type reads back as the same value.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_row_is_named_by_any_value_its_key_is_shown_as() {
+        let Some(session) = session_or_skip().await else {
+            return;
+        };
+        run(&session, "DROP SCHEMA IF EXISTS edit_keys CASCADE")
+            .await
+            .unwrap();
+        run(&session, "CREATE SCHEMA edit_keys").await.unwrap();
+
+        for (table, key_type, keys) in [
+            (
+                "days",
+                "date",
+                &[
+                    "'infinity'",
+                    "'-infinity'",
+                    "'0044-03-15 BC'",
+                    "'10000-01-02'",
+                    "'2026-09-20'",
+                ][..],
+            ),
+            (
+                "moments",
+                "timestamp",
+                &[
+                    "'infinity'",
+                    "'0044-03-15 12:30:00.25 BC'",
+                    "'10000-01-01 01:02:03.5'",
+                ],
+            ),
+            (
+                "instants",
+                "timestamptz",
+                &[
+                    "'-infinity'",
+                    "'0044-03-15 12:30:00+00 BC'",
+                    "'10000-01-01 01:02:03.5+00'",
+                    "'2026-09-20 01:02:03.5+00'",
+                ],
+            ),
+            ("exacts", "numeric", &["'NaN'", "'-Infinity'", "'1.50'"]),
+            ("letters", "\"char\"", &["'x'", "'\\200'"]),
+            (
+                "shifted",
+                "int4[]",
+                &["'[0:1]={1,2}'", "'[2:2][1:1]={{3}}'"],
+            ),
+        ] {
+            for statement in [
+                format!("CREATE TABLE edit_keys.{table} (id {key_type} PRIMARY KEY, note text)"),
+                format!(
+                    "INSERT INTO edit_keys.{table} (id) VALUES ({})",
+                    keys.join("), (")
+                ),
+            ] {
+                run(&session, &statement).await.unwrap();
+            }
+
+            let page = session
+                .preview(
+                    &Preview {
+                        schema: "edit_keys",
+                        table,
+                        filter: "",
+                        sort: None,
+                        limit: 10,
+                        offset: 0,
+                        versioned: true,
+                        as_of: None,
+                    },
+                    &CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            let updates: Vec<RowUpdate> = page
+                .result
+                .rows
+                .iter()
+                .zip(&page.versions)
+                .map(|(row, version)| {
+                    let shown = match &row[0] {
+                        serde_json::Value::String(text) => text.clone(),
+                        other => panic!("{table}: a key shown as {other}"),
+                    };
+                    update(&shown, &[("note", Some("seen"))], version)
+                })
+                .collect();
+
+            let applied = save(&session, "edit_keys", table, &[], &updates, &[])
+                .await
+                .unwrap_or_else(|e| panic!("{table}: {e:?}"));
+            assert_eq!(applied as usize, page.result.rows.len(), "{table}");
+        }
+
+        run(&session, "DROP SCHEMA edit_keys CASCADE")
+            .await
+            .unwrap();
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_row_that_changed_underneath_saves_nothing_at_all() {
         let Some(session) = session_or_skip().await else {
