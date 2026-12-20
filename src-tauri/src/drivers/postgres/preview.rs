@@ -1,6 +1,7 @@
 use std::time::Instant;
 
 use futures_util::TryStreamExt;
+use sqlx::postgres::types::Oid;
 use sqlx::{PgConnection, Row};
 
 use crate::drivers::postgres::value::decodes_builtin;
@@ -12,8 +13,7 @@ use crate::drivers::{Preview, TablePage};
 const COLUMNS: &str = "
     SELECT a.attname AS name,
            format_type(a.atttypid, NULL) AS type_name,
-           e.typname AS element,
-           e.typnamespace = 'pg_catalog'::regnamespace AS builtin,
+           e.oid AS element,
            e.typtype = 'e' AND b.typcategory <> 'A' AS is_enum,
            b.typtype = 'd' AS nested_domain
       FROM pg_class c
@@ -43,9 +43,8 @@ async fn columns(
     let mut columns = Vec::new();
     let mut rows = sqlx::query(COLUMNS).bind(schema).bind(table).fetch(conn);
     while let Some(row) = rows.try_next().await? {
-        let element: String = row.try_get("element")?;
-        let decoded = row.try_get::<bool, _>("is_enum")?
-            || (row.try_get::<bool, _>("builtin")? && decodes_builtin(&element));
+        let element: Oid = row.try_get("element")?;
+        let decoded = row.try_get::<bool, _>("is_enum")? || decodes_builtin(element.0);
         columns.push(PreviewColumn {
             name: row.try_get("name")?,
             type_name: row.try_get("type_name")?,
