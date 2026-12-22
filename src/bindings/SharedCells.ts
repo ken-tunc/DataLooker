@@ -7,6 +7,7 @@ import type { QueryColumn } from "./QueryColumn";
  */
 export type SharedCells = { connection_id: string, source: CellsSource, columns: Array<QueryColumn>, rows: Array<Array<unknown>>, 
 /**
- * Some of the cells hold an edit the reader has not saved.
+ * Some of the cells hold an edit the reader has not saved, or are in a row
+ * they have not.
  */
 unsaved: boolean, };

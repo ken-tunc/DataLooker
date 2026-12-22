@@ -235,8 +235,8 @@ pub struct Shared {
     /// As the reader sees them: a point in time is in their time zone, with
     /// its offset, where `run_query` gives it in UTC.
     pub rows: Vec<Vec<serde_json::Value>>,
-    /// True when some cells hold edits the reader has not saved, so the
-    /// database holds something else.
+    /// True when some cells hold edits the reader has not saved, or are in a
+    /// row they have not saved, so the database holds something else.
     pub unsaved: bool,
 }
 
@@ -244,6 +244,9 @@ pub struct Shared {
 pub struct SharedTable {
     pub schema: String,
     pub name: String,
+    /// The point in time the rows were read as of, when the reader was looking
+    /// at the table's past. Null when they were read as they are now.
+    pub as_of: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -483,11 +486,16 @@ impl Agent {
             .map_err(refused)?;
         let (sql, table) = match cells.source {
             CellsSource::Statement { sql } => (Some(sql), None),
-            CellsSource::Table { schema, table } => (
+            CellsSource::Table {
+                schema,
+                table,
+                as_of,
+            } => (
                 None,
                 Some(SharedTable {
                     schema,
                     name: table,
+                    as_of,
                 }),
             ),
         };

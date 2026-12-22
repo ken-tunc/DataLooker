@@ -203,6 +203,36 @@ describe("TablePreviewPane", () => {
     await expect.poll(saved).toMatchObject({ inserts: [{ values: {} }] });
   });
 
+  it("shares a new row as unsaved, even by a cell nothing was typed in", async () => {
+    const { ipc, screen } = await preview({ share_cells: null });
+
+    await screen.getByRole("button", { name: "New row" }).click();
+    await screen.getByRole("gridcell").first().click({ button: "right" });
+    await screen.getByRole("menuitem", { name: "Share with agents" }).click();
+
+    await expect.poll(() => ipc.sent("share_cells")).toMatchObject({ unsaved: true });
+  });
+
+  it("shares a new row as unsaved while its save is in flight", async () => {
+    const { ipc, screen } = await preview({
+      share_cells: null,
+      commit_table_edits: () => new Promise<number>(() => {}),
+    });
+
+    await screen.getByRole("button", { name: "New row" }).click();
+    await screen.getByRole("gridcell").nth(1).dblClick();
+    await screen.getByRole("textbox", { name: "name" }).fill("Hopper");
+    await userEvent.keyboard("{Enter}");
+    await screen.getByRole("button", { name: "Save" }).click();
+    await expect.poll(() => ipc.sent("commit_table_edits")).toBeDefined();
+    await screen.getByText("Hopper").click({ button: "right" });
+    await screen.getByRole("menuitem", { name: "Share with agents" }).click();
+
+    await expect
+      .poll(() => ipc.sent("share_cells"))
+      .toMatchObject({ rows: [["Hopper"]], unsaved: true });
+  });
+
   it("edits the stored row the reader chose while a new row sits above it", async () => {
     const { screen, type, saved } = await preview();
 
@@ -553,6 +583,18 @@ describe("TablePreviewPane on BigQuery", () => {
       });
     await screen.getByRole("button", { name: "Back to now" }).click();
     expect(onView).toHaveBeenCalledWith({ asOf: null });
+  });
+
+  it("shares rows of the past with the time they are of", async () => {
+    const asOf = "2025-01-02T01:00:00.000Z";
+    const { ipc, screen } = await preview({ ...bigquery, share_cells: null }, { asOf });
+
+    await screen.getByText("Ada").click({ button: "right" });
+    await screen.getByRole("menuitem", { name: "Share with agents" }).click();
+
+    await expect
+      .poll(() => ipc.sent("share_cells"))
+      .toMatchObject({ source: { kind: "table", as_of: asOf } });
   });
 
   it("shows why a relation cannot be read in the past before it is read", async () => {

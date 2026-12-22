@@ -30,8 +30,15 @@ const NOTE: usize = 300;
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[ts(export, export_to = "../../src/bindings/")]
 pub enum CellsSource {
-    Statement { sql: String },
-    Table { schema: String, table: String },
+    Statement {
+        sql: String,
+    },
+    Table {
+        schema: String,
+        table: String,
+        /// The point in UTC the rows were read as of, or null for now.
+        as_of: Option<String>,
+    },
 }
 
 /// The cells the reader selected, as the grid shows them.
@@ -43,7 +50,8 @@ pub struct SharedCells {
     pub columns: Vec<QueryColumn>,
     #[ts(type = "Array<Array<unknown>>")]
     pub rows: Vec<Vec<Value>>,
-    /// Some of the cells hold an edit the reader has not saved.
+    /// Some of the cells hold an edit the reader has not saved, or are in a row
+    /// they have not.
     pub unsaved: bool,
 }
 
@@ -107,19 +115,28 @@ impl App {
             )));
         }
         if !self.is_open_to_agents(&cells.connection_id).await? {
-            return Err(AppError::Conflict(
-                "this connection is not open to agents; edit it to open it".into(),
-            ));
+            return Err(closed_to_agents());
         }
-        // Held while storing: shutting the door takes the server away before it
-        // forgets what was shared, so nothing is stored in between.
-        let agents = self.agents.lock().unwrap();
-        if agents.is_none() {
-            return Err(AppError::Conflict(
-                "agents are not being answered; turn that on under Agents".into(),
-            ));
+        let connection_id = cells.connection_id.clone();
+        {
+            // Held while storing: shutting the door takes the server away before it
+            // forgets what was shared, so nothing is stored in between.
+            let agents = self.agents.lock().unwrap();
+            if agents.is_none() {
+                return Err(AppError::Conflict(
+                    "agents are not being answered; turn that on under Agents".into(),
+                ));
+            }
+            *self.shared.lock().unwrap() = Some(cells);
         }
-        *self.shared.lock().unwrap() = Some(cells);
+        // Asked again: the connection may have been closed, and what was shared
+        // from it forgotten, between the first answer and the storing.
+        let open = self.is_open_to_agents(&connection_id).await;
+        if !matches!(open, Ok(true)) {
+            self.stop_sharing_from(&connection_id);
+            open?;
+            return Err(closed_to_agents());
+        }
         Ok(())
     }
 
@@ -211,6 +228,10 @@ impl App {
     }
 }
 
+fn closed_to_agents() -> AppError {
+    AppError::Conflict("this connection is not open to agents; edit it to open it".into())
+}
+
 /// What can be refused without running the statement.
 fn checked(marks: &[MarkRequest]) -> Result<(), AppError> {
     if marks.len() > MARKS {
@@ -238,15 +259,23 @@ fn checked(marks: &[MarkRequest]) -> Result<(), AppError> {
 fn resolve(mark: MarkRequest, result: &QueryResult) -> Result<Mark, AppError> {
     let mut wanted = Vec::with_capacity(mark.values.len());
     for (name, value) in &mark.values {
-        let column = result
-            .columns
-            .iter()
-            .position(|column| column.name == *name)
-            .ok_or_else(|| {
-                AppError::Validation(format!(
-                    "a mark names the column {name}, which the statement does not return"
-                ))
-            })?;
+        let mut named = (0..)
+            .zip(&result.columns)
+            .filter(|(_, column)| column.name == *name)
+            .map(|(at, _)| at);
+        let column: usize = named.next().ok_or_else(|| {
+            AppError::Validation(format!(
+                "a mark names the column {name}, which the statement does not return"
+            ))
+        })?;
+        // A join can return two of a name, and a guess could mark other rows
+        // than the agent means.
+        if named.next().is_some() {
+            return Err(AppError::Validation(format!(
+                "a mark names the column {name}, which the statement returns more than once; \
+                 give each a name of its own with AS"
+            )));
+        }
         wanted.push((column, value));
     }
     let rows: Vec<u32> = (0u32..)
@@ -330,6 +359,7 @@ mod tests {
             source: CellsSource::Table {
                 schema: "public".into(),
                 table: "orders".into(),
+                as_of: None,
             },
             columns: vec![column("total")],
             rows: vec![vec![json!(-5)]],
@@ -459,6 +489,16 @@ mod tests {
             let refusal = resolve(mark(values), &result()).unwrap_err().to_string();
             assert!(refusal.contains(complaint), "{refusal}");
         }
+    }
+
+    #[test]
+    fn refuses_a_mark_on_a_name_two_columns_have() {
+        let mut joined = result();
+        joined.columns[1].name = "id".into();
+        let refusal = resolve(mark(json!({ "id": 1 })), &joined)
+            .unwrap_err()
+            .to_string();
+        assert!(refusal.contains("more than once"), "{refusal}");
     }
 
     #[test]

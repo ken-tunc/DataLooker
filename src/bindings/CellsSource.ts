@@ -3,4 +3,8 @@
 /**
  * Where shared cells were read from.
  */
-export type CellsSource = { "kind": "statement", sql: string, } | { "kind": "table", schema: string, table: string, };
+export type CellsSource = { "kind": "statement", sql: string, } | { "kind": "table", schema: string, table: string, 
+/**
+ * The point in UTC the rows were read as of, or null for now.
+ */
+as_of: string | null, };
