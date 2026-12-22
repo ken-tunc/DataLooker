@@ -93,13 +93,13 @@ function Drawn({
 
   return (
     <>
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="min-w-0 truncate font-medium">{schema}</span>
         <span className="text-muted shrink-0 text-sm">
           {counted(shown.tables.length, "table")} ·{" "}
           {counted(shown.foreign_keys.length, "foreign key")}
         </span>
-        <div className="ml-auto flex shrink-0 items-center gap-3">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
           <Toggle
             label="Keys only"
             on={shows.keysOnly}

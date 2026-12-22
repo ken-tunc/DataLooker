@@ -7,8 +7,8 @@ import { fromOf, idOf, toOf } from "./diagram";
  *
  * Mermaid has no escape for a quote inside a quoted name and refuses a percent
  * sign or a backslash there, and takes neither a space nor a comma in a
- * column's name or type, so those are written as an apostrophe or an
- * underscore.
+ * column's name or type, nor a letter or digit between ASCII and `À`, such as
+ * the `²` of `area_m²`, so those are written as an apostrophe or an underscore.
  */
 export function toMermaid(diagram: SchemaDiagram): string {
   const several = new Set(diagram.tables.map(({ schema }) => schema)).size > 1;
@@ -48,7 +48,7 @@ export function toMermaid(diagram: SchemaDiagram): string {
 const quoted = (text: string) => `"${text.replaceAll('"', "'").replaceAll(/[%\\\r\n]/g, "_")}"`;
 
 function word(text: string): string {
-  const kept = text.replaceAll(/[^\p{L}\p{N}_()[\]-]+/gu, "_");
+  const kept = text.replaceAll(/(?:[^\p{L}\p{N}_()[\]-]|[\u0080-\u00bf])+/gu, "_");
   // A column named `pk` would be read as the mark, in either case.
   const mark = /^(pk|fk|uk)(?![\p{L}\p{N}_])/iu;
   return /^[\p{L}_]/u.test(kept) && !mark.test(kept) ? kept : `_${kept}`;
@@ -121,6 +121,15 @@ if (import.meta.vitest) {
       const text = toMermaid({ tables: [named], foreign_keys: [] });
       expect(text).toContain('"50_" {');
       expect(text).toContain("bigint _pk PK");
+    });
+
+    it("writes the letters and digits Mermaid does not take as an underscore", () => {
+      const columns = [column("area_m²", "real"), column("µg", "real"), column("größe", "real")];
+      const text = toMermaid({
+        tables: [{ schema: "shop", name: "plots", columns }],
+        foreign_keys: [],
+      });
+      expect(text).toContain("real area_m_\n        real _g\n        real größe\n");
     });
 
     it("names the schema where there is more than one", () => {
