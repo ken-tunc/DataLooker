@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import type { TableEdits } from "../../bindings/TableEdits";
-import { type Ipc, renderApp, stubIpc } from "../../test/harness";
+import { followPointer, type Ipc, renderApp, stubIpc } from "../../test/harness";
 import type { TableTab } from "./hooks";
 import { TablePreviewPane } from "./TablePreviewPane";
 
@@ -355,6 +355,24 @@ describe("TablePreviewPane", () => {
 
     await userEvent.keyboard("{Enter}");
     expect(onView).toHaveBeenCalledWith({ filter: "note is NULL" });
+  });
+
+  it("takes the first suggestion when the list opens under a resting pointer", async () => {
+    const { screen } = await preview();
+    await expect.element(screen.getByText("Ada")).toBeVisible();
+    const filter = screen.getByRole("combobox", { name: "Filter" });
+    const option = followPointer();
+
+    await filter.click();
+    await userEvent.keyboard("n");
+    await userEvent.hover(screen.getByRole("option", { name: /^note/ }));
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(option).toBeNull();
+    await userEvent.keyboard("{Control>} {/Control}");
+    await expect.poll(() => option()?.textContent).toContain("note");
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(filter).toHaveValue("name");
   });
 
   it("applies a word typed out in full on Enter, though longer ones start with it", async () => {

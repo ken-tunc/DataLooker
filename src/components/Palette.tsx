@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { stepFor } from "../lib/keys";
+import { pointerMoved } from "../lib/pointer";
 import { Keys } from "./Keys";
 
 type Props<T> = {
@@ -132,7 +133,9 @@ export function Palette<T>({
                 className={`flex w-full items-baseline gap-2 ${index === selected ? "menu-active" : ""}`}
                 // Keep the focus in the input.
                 onMouseDown={(event) => event.preventDefault()}
-                onMouseEnter={() => setActive(index)}
+                onMouseMove={(event) => {
+                  if (pointerMoved(event)) setActive(index);
+                }}
                 onClick={() => choose(index)}
               >
                 {children(item)}
