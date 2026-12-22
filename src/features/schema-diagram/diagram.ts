@@ -80,6 +80,7 @@ if (import.meta.vitest) {
         to_columns: ["code"],
         optional: false,
         one_to_one: false,
+        period: false,
       },
     ],
   };
