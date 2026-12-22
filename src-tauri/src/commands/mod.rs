@@ -8,6 +8,7 @@ pub mod connection;
 pub mod edit;
 pub mod files;
 pub mod lsp;
+pub mod note;
 pub mod preview;
 pub mod query;
 pub mod schema;
@@ -28,6 +29,7 @@ use crate::app::completion::Completion;
 use crate::app::connections::SaveConnectionInput;
 use crate::app::edit::TableEdits;
 use crate::app::handoffs::Handoff;
+use crate::app::notes::AddNoteInput;
 use crate::app::preview::{PreviewCost, PreviewRequest};
 use crate::app::sharing::{SharedCells, SharedSummary, ShownRows};
 use crate::app::statements::StatementSpan;
@@ -38,6 +40,7 @@ use crate::app::App;
 use crate::commands::files::SaveTextFileArgs;
 use crate::db::connection::ConnectionRecord;
 use crate::db::history::HistoryEntry;
+use crate::db::note::TableNote;
 use crate::db::tabs::SavedTabs;
 use crate::drivers::bigquery::Estimate;
 use crate::drivers::{
@@ -135,6 +138,10 @@ commands! {
     template::save_template(SaveTemplateInput) -> String;
     template::delete_template(TemplateArgs) -> ();
     template::fill_template(FillTemplateArgs) -> Filled;
+    note::list_notes() -> Vec<TableNote>;
+    note::add_note(AddNoteInput) -> String;
+    note::keep_note(KeepNoteArgs) -> ();
+    note::delete_note(NoteArgs) -> ();
     schema::schema_tree(ConnectionArgs) -> SchemaTree;
     schema::schema_diagram(SchemaArgs) -> SchemaDiagram;
     schema::table_columns(TableArgs) -> Vec<Column>;
@@ -183,6 +190,20 @@ pub struct FillTemplateArgs {
     pub connection_id: String,
     pub template_id: String,
     pub values: Values,
+}
+
+#[derive(Debug, Deserialize, TS)]
+#[ts(export, export_to = "../../src/bindings/")]
+pub struct NoteArgs {
+    pub note_id: String,
+}
+
+/// `note` is the wording to keep it with, whether or not it changed.
+#[derive(Debug, Deserialize, TS)]
+#[ts(export, export_to = "../../src/bindings/")]
+pub struct KeepNoteArgs {
+    pub note_id: String,
+    pub note: String,
 }
 
 /// Every connection, in the order the rail is to show them.
@@ -327,6 +348,7 @@ events! {
     lsp_exit = "lsp:exit" => LspExit;
     agent_handoff = "agent:handoff" => Handoff;
     agent_shown = "agent:shown" => ShownRows;
+    agent_note = "agent:note" => TableNote;
 }
 
 #[cfg(test)]

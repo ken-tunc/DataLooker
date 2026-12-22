@@ -31,7 +31,8 @@ A PostgreSQL and BigQuery client for macOS, built with Tauri 2, Rust and React 1
 - **Agents** — an optional local MCP server lets your AI agents read schemas, run read-only
   statements and use your templates on the connections you open to them. Share the cells you
   selected to ask about them, and an agent can open rows in a tab with the ones that matter
-  marked. Anything that writes is handed to you to run.
+  marked. Notes on tables tell them what a schema does not say; an agent can suggest one, and
+  you decide whether it is kept. Anything that writes is handed to you to run.
 
 ## Keyboard
 

@@ -11,6 +11,7 @@ use rmcp::{schemars, tool, tool_handler, tool_router, ServerHandler};
 use serde::{Deserialize, Serialize};
 
 use crate::app::blanks::{BlankValue, ValueType, Values};
+use crate::app::notes::SuggestedNote;
 use crate::app::sharing::{CellsSource, MarkRequest, ShowRequest};
 use crate::app::App;
 
@@ -91,6 +92,16 @@ pub struct Described {
     /// Always empty on BigQuery. Null when they could not be read because
     /// something holds a lock on the table: it may still have some.
     pub indexes: Option<Vec<Indexed>>,
+    /// What the reader knows about the table that the schema does not say, and
+    /// has approved. Where a guess from names or values differs, go by these.
+    pub notes: Vec<Noted>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct Noted {
+    /// The column it is about, or null for the whole table.
+    pub column: Option<String>,
+    pub note: String,
 }
 
 /// A foreign key: a row of `from` names a row of `to` where each of
@@ -304,6 +315,25 @@ pub struct Marked {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct Suggested {
+    /// The id of a connection, as `list_connections` gives it.
+    pub connection_id: String,
+    /// The schema the table is in — a dataset, on BigQuery.
+    pub schema: String,
+    pub table: String,
+    /// The column it is about, as `describe_table` names it. Leave it out for
+    /// the whole table; for a field inside a column, name the column.
+    #[serde(default)]
+    pub column: Option<String>,
+    /// One fact, such as "9 means the customer left", in at most 500
+    /// characters. Do not quote personal data from the rows.
+    pub note: String,
+    /// How you came to it, for the reader to judge it by, in at most 500
+    /// characters.
+    pub reason: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct Of {
     /// The id of a connection, as `list_connections` gives it.
     pub connection_id: String,
@@ -359,7 +389,7 @@ impl Agent {
 
     #[tool(
         name = "describe_table",
-        description = "What one table holds: its columns with their types and comments, its primary key, the foreign keys that join it to other tables, and its indexes. Ask for this before writing a statement about a table, and join on the keys it gives rather than on names that look alike."
+        description = "What one table holds: its columns with their types and comments, its primary key, the foreign keys that join it to other tables, its indexes, and the notes the reader keeps on it. Ask for this before writing a statement about a table, and join on the keys it gives rather than on names that look alike."
     )]
     async fn describe_table(
         &self,
@@ -401,6 +431,14 @@ impl Agent {
                     })
                     .collect()
             }),
+            notes: described
+                .notes
+                .into_iter()
+                .map(|note| Noted {
+                    column: note.column,
+                    note: note.note,
+                })
+                .collect(),
         }))
     }
 
@@ -631,6 +669,35 @@ impl Agent {
     }
 
     #[tool(
+        name = "suggest_note",
+        description = "Suggest a note on a table or column for the person at the window to keep: something you worked out, or they told you, that the schema does not say and the next query would get wrong, such as what a status code means or whether an amount includes tax. It is kept in DataLooker, never written to the database, and describe_table gives it only once they approve it. Read describe_table's notes first, and do not suggest what a comment already says."
+    )]
+    async fn suggest_note(
+        &self,
+        Parameters(Suggested {
+            connection_id,
+            schema,
+            table,
+            column,
+            note,
+            reason,
+        }): Parameters<Suggested>,
+    ) -> Result<String, ErrorData> {
+        self.app
+            .suggest_note(SuggestedNote {
+                connection_id: &connection_id,
+                schema: &schema,
+                table: &table,
+                column: column.as_deref(),
+                note: &note,
+                reason: &reason,
+            })
+            .await
+            .map_err(refused)?;
+        Ok("Suggested. The reader approves it under Agents, or not.".to_string())
+    }
+
+    #[tool(
         name = "query_history",
         description = "What has been run against a connection lately, by the person at the window as well as through here. Newest first."
     )]
@@ -688,7 +755,8 @@ impl Agent {
              open_in_editor. The reader keeps statements they trust: see \
              list_templates before writing your own. When they ask about cells \
              they selected, read shared_cells; to show them the rows behind an \
-             answer, use show_rows."
+             answer, use show_rows. When you learn what a table or column means \
+             that its schema does not say, suggest_note."
                 .to_string(),
         );
         about
@@ -982,6 +1050,21 @@ mod tests {
                         title: None,
                         summary: None,
                         marks: vec![],
+                    }))
+                    .await
+                    .err()
+                    .map(said),
+            ),
+            (
+                "suggest_note",
+                agent
+                    .suggest_note(Parameters(Suggested {
+                        connection_id: id.into(),
+                        schema: "public".into(),
+                        table: "orders".into(),
+                        column: None,
+                        note: "Before tax".into(),
+                        reason: "The reader said so".into(),
                     }))
                     .await
                     .err()
@@ -1370,6 +1453,59 @@ mod live {
         };
         assert!(orders.foreign_keys.is_empty());
         assert_eq!(orders.referenced_by, [line_of]);
+
+        drop_schema(&agent, &id, &schema).await;
+    }
+
+    #[tokio::test]
+    async fn describes_a_table_with_a_suggested_note_only_once_it_is_kept() {
+        let Some((agent, id, schema)) = agent_with_a_schema().await else {
+            return;
+        };
+        let mut window = agent.app.suggestions();
+        let suggest = |table: &str, column: Option<&str>| {
+            agent.suggest_note(Parameters(Suggested {
+                connection_id: id.clone(),
+                schema: schema.clone(),
+                table: table.into(),
+                column: column.map(Into::into),
+                note: "Empty when bought by phone".into(),
+                reason: "The reader said so".into(),
+            }))
+        };
+        let notes = || async {
+            let Json(orders) = agent
+                .describe_table(Parameters(Named {
+                    connection_id: id.clone(),
+                    schema: schema.clone(),
+                    table: "orders".into(),
+                }))
+                .await
+                .unwrap();
+            orders.notes
+        };
+
+        // A name that is not there would never be read again.
+        suggest("order", None).await.unwrap_err();
+        suggest("orders", Some("Note")).await.unwrap_err();
+        assert!(window.try_recv().is_err());
+
+        suggest("orders", Some("note")).await.unwrap();
+        let waiting = window.try_recv().unwrap();
+        assert_eq!(notes().await, []);
+
+        agent
+            .app
+            .keep_note(&waiting.id, &waiting.note)
+            .await
+            .unwrap();
+        assert_eq!(
+            notes().await,
+            [Noted {
+                column: Some("note".into()),
+                note: "Empty when bought by phone".into(),
+            }]
+        );
 
         drop_schema(&agent, &id, &schema).await;
     }

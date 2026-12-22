@@ -1,3 +1,4 @@
+import type { AddNoteInput } from "../bindings/AddNoteInput";
 import type { PreviewRequest } from "../bindings/PreviewRequest";
 import type { FillTemplateArgs } from "../bindings/FillTemplateArgs";
 import type { SaveConnectionInput } from "../bindings/SaveConnectionInput";
@@ -106,6 +107,25 @@ export function deleteTemplate(templateId: string) {
 /** Writes the values into the template's blanks. Nothing runs. */
 export function fillTemplate(args: FillTemplateArgs) {
   return invoke("fill_template", args);
+}
+
+/** Every connection's, with the suggestions that wait on the reader. */
+export function listNotes() {
+  return invoke("list_notes");
+}
+
+/** Resolves to the note's id. */
+export function addNote(input: AddNoteInput) {
+  return invoke("add_note", input);
+}
+
+/** Approves the note, worded as `note`. */
+export function keepNote(noteId: string, note: string) {
+  return invoke("keep_note", { note_id: noteId, note });
+}
+
+export function deleteNote(noteId: string) {
+  return invoke("delete_note", { note_id: noteId });
 }
 
 /** Schemas and their tables, without columns. */

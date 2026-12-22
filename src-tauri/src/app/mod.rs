@@ -8,6 +8,7 @@ mod estimate;
 pub mod handoffs;
 pub mod history;
 pub mod lsp;
+pub mod notes;
 pub mod preview;
 mod query;
 mod risks;
@@ -26,6 +27,7 @@ use sqlx::SqlitePool;
 use tokio::sync::broadcast;
 
 use crate::analyzer::Analyzer;
+use crate::db::note::TableNote;
 use crate::drivers::session::{Session, SessionRegistry, Whose};
 use crate::error::AppError;
 use crate::lsp::{LspNotice, LspRegistry};
@@ -69,6 +71,7 @@ pub struct App {
     agents: std::sync::Mutex<Option<Listening>>,
     handoffs: broadcast::Sender<Handoff>,
     shown: broadcast::Sender<ShownRows>,
+    suggestions: broadcast::Sender<TableNote>,
     handed: Handed,
     /// The cells the reader last shared with agents.
     shared: std::sync::Mutex<Option<SharedCells>>,
@@ -98,6 +101,7 @@ impl App {
             agents: std::sync::Mutex::new(None),
             handoffs: broadcast::channel(HANDOFFS_HELD).0,
             shown: broadcast::channel(HANDOFFS_HELD).0,
+            suggestions: broadcast::channel(HANDOFFS_HELD).0,
             handed: Handed::default(),
             shared: std::sync::Mutex::new(None),
             turning: tokio::sync::Mutex::new(()),

@@ -287,16 +287,16 @@ export function TablePreviewPane({
         </div>
       )}
 
-      {structure ? (
-        <div className="min-h-0 flex-1">
-          <TableStructure
-            connectionId={connectionId}
-            schema={tab.schema}
-            table={tab.table}
-            hidden={hidden}
-          />
-        </div>
-      ) : (
+      {/* Hidden rather than removed: a note half written outlives a look at the rows. */}
+      <div className={structure ? "min-h-0 flex-1" : "hidden"}>
+        <TableStructure
+          connectionId={connectionId}
+          schema={tab.schema}
+          table={tab.table}
+          hidden={hidden || !structure}
+        />
+      </div>
+      {!structure && (
         <>
           {shape.isError && !unwritable && (
             <div role="alert" className="alert alert-soft alert-error">
