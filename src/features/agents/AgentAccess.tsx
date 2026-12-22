@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { useToast } from "../../components/useToast";
 import { describeError } from "../../lib/invoke";
 import { useConnections } from "../connections/hooks";
+import { useNotes, useNotesFollowAgents } from "../notes/hooks";
+import { NotesDialog } from "../notes/NotesDialog";
 import { useAgentAccess, useSetAgentAccess, useSharedCells, useStopSharing } from "./hooks";
 
 /**
@@ -10,25 +12,47 @@ import { useAgentAccess, useSetAgentAccess, useSharedCells, useStopSharing } fro
  * about their databases.
  */
 export function AgentAccess() {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<"access" | "notes" | null>(null);
+  const waiting = useNotes().data?.filter((note) => !note.approved).length ?? 0;
+  // Here because this button is there for as long as the window is.
+  useNotesFollowAgents();
 
   return (
     <>
       <button
         type="button"
-        className="btn btn-ghost btn-square"
+        className="btn btn-ghost btn-square indicator"
         aria-label="Agents"
-        title="Agents"
-        onClick={() => setOpen(true)}
+        aria-description={waiting > 0 ? suggestions(waiting) : undefined}
+        title={waiting > 0 ? `Agents: ${suggestions(waiting)}` : "Agents"}
+        onClick={() => setOpen("access")}
       >
+        {waiting > 0 && (
+          <span className="indicator-item badge badge-secondary badge-xs" aria-hidden>
+            {waiting}
+          </span>
+        )}
         <Bot className="size-5" />
       </button>
-      {open && <AgentAccessDialog onClose={() => setOpen(false)} />}
+      {open === "access" && (
+        <AgentAccessDialog onShowNotes={() => setOpen("notes")} onClose={() => setOpen(null)} />
+      )}
+      {open === "notes" && <NotesDialog onClose={() => setOpen(null)} />}
     </>
   );
 }
 
-function AgentAccessDialog({ onClose }: { onClose: () => void }) {
+function suggestions(waiting: number): string {
+  return waiting === 1 ? "1 suggested note" : `${waiting} suggested notes`;
+}
+
+function AgentAccessDialog({
+  onShowNotes,
+  onClose,
+}: {
+  onShowNotes: () => void;
+  onClose: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const { show } = useToast();
   const access = useAgentAccess();
@@ -89,6 +113,7 @@ function AgentAccessDialog({ onClose }: { onClose: () => void }) {
         )}
 
         <SharedNow />
+        <Notes onShow={onShowNotes} />
 
         <div className="modal-action">
           <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>
@@ -145,6 +170,25 @@ function SharedNow() {
         }
       >
         Stop sharing
+      </button>
+    </div>
+  );
+}
+
+/** What agents are told beyond the schema, and what they would add to it. */
+function Notes({ onShow }: { onShow: () => void }) {
+  const notes = useNotes();
+  const waiting = notes.data?.filter((note) => !note.approved).length ?? 0;
+
+  return (
+    <div className="flex items-center gap-2 pt-4 text-sm">
+      <span className="grow">
+        {waiting === 0
+          ? "Notes on tables, for what a schema does not say."
+          : `${suggestions(waiting)} to keep or dismiss.`}
+      </span>
+      <button type="button" className="btn btn-sm shrink-0" onClick={onShow}>
+        Notes
       </button>
     </div>
   );

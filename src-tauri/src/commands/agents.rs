@@ -6,7 +6,7 @@ use tokio::sync::broadcast::{error::RecvError, Receiver};
 use crate::app::agents::AgentAccess;
 use crate::app::sharing::{SharedCells, SharedSummary};
 use crate::app::App;
-use crate::commands::{agent_handoff, agent_shown, AgentAccessArgs};
+use crate::commands::{agent_handoff, agent_note, agent_shown, AgentAccessArgs};
 use crate::error::AppError;
 
 #[tauri::command]
@@ -38,26 +38,30 @@ pub async fn stop_sharing(app: State<'_, Arc<App>>) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Turns each tab an agent opens, on a statement or on rows, into a window
-/// event.
+/// Turns each tab an agent opens, on a statement or on rows, and each note it
+/// suggests into a window event.
 pub fn forward_handoffs(handle: AppHandle, app: &App) {
-    forward(handle.clone(), app.handoffs(), agent_handoff::emit);
-    forward(handle, app.shown(), agent_shown::emit);
+    forward(handle.clone(), app.handoffs(), agent_handoff::emit, true);
+    forward(handle.clone(), app.shown(), agent_shown::emit, true);
+    // A suggestion waits until the reader looks, so it does not interrupt.
+    forward(handle, app.suggestions(), agent_note::emit, false);
 }
 
-/// Brings the window forward with each: the agent's reader is usually in
-/// another app.
+/// `to_front` brings the window forward with each: the agent's reader is
+/// usually in another app.
 fn forward<T: Clone + Send + 'static>(
     handle: AppHandle,
     mut opened: Receiver<T>,
     emit: fn(&AppHandle, T),
+    to_front: bool,
 ) {
     tauri::async_runtime::spawn(async move {
         loop {
             match opened.recv().await {
                 Ok(payload) => {
                     emit(&handle, payload);
-                    if let Some(window) = handle.get_webview_window("main") {
+                    let window = handle.get_webview_window("main").filter(|_| to_front);
+                    if let Some(window) = window {
                         // Each is a nicety; the tab is open either way.
                         let _ = window.unminimize();
                         let _ = window.show();
