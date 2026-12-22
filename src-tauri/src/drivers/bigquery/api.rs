@@ -67,6 +67,7 @@ impl Failure {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Field {
     pub name: String,
     /// As BigQuery spells it, legacy names included; see `value::canonical`.
@@ -75,6 +76,14 @@ pub struct Field {
     pub mode: Option<String>,
     /// A record's own fields.
     pub fields: Option<Vec<Field>>,
+    pub range_element_type: Option<RangeElement>,
+}
+
+/// What a range is of.
+#[derive(Deserialize)]
+pub struct RangeElement {
+    #[serde(rename = "type")]
+    pub kind: String,
 }
 
 #[derive(Deserialize)]
@@ -187,7 +196,7 @@ struct Statistics {
 }
 
 /// What a dry run says a statement would do.
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
     /// `SELECT`, `INSERT`, `DROP_TABLE`, `SCRIPT`.
@@ -195,6 +204,12 @@ pub struct Plan {
     pub ddl_target_table: Option<TableReference>,
     /// A string: an int64 in BigQuery's JSON.
     pub total_bytes_processed: Option<String>,
+    /// `PRECISE`, `UPPER_BOUND`, `LOWER_BOUND` or `UNKNOWN`.
+    pub total_bytes_processed_accuracy: Option<String>,
+    /// The columns it answers with.
+    pub schema: Option<Schema>,
+    /// Those a view or a function it uses reads included, a wildcard as
+    /// written.
     pub referenced_tables: Option<Vec<TableReference>>,
 }
 

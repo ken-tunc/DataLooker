@@ -4,6 +4,7 @@ import type { FillTemplateArgs } from "../bindings/FillTemplateArgs";
 import type { SaveConnectionInput } from "../bindings/SaveConnectionInput";
 import type { SavedTabs } from "../bindings/SavedTabs";
 import type { SaveTemplateInput } from "../bindings/SaveTemplateInput";
+import type { HiddenColumn } from "../bindings/HiddenColumn";
 import type { SharedCells } from "../bindings/SharedCells";
 import type { TableEdits } from "../bindings/TableEdits";
 import { invoke } from "./invoke";
@@ -221,6 +222,19 @@ export function agentAccess() {
 
 export function setAgentAccess(enabled: boolean) {
   return invoke("set_agent_access", { enabled });
+}
+
+export function hiddenColumns(connectionId: string) {
+  return invoke("hidden_columns", { connection_id: connectionId });
+}
+
+/** Keeps a column's values from agents, and takes back what was shared of its connection. */
+export function hideColumn(connectionId: string, column: HiddenColumn) {
+  return invoke("hide_column", { connection_id: connectionId, column });
+}
+
+export function unhideColumn(connectionId: string, column: HiddenColumn) {
+  return invoke("unhide_column", { connection_id: connectionId, column });
 }
 
 /** Lets agents read these cells, in place of any shared before. */

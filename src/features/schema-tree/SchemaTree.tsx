@@ -1,8 +1,11 @@
-import { ChevronRight, RotateCw, Workflow } from "lucide-react";
+import { ChevronRight, Eye, EyeOff, RotateCw, Workflow } from "lucide-react";
 import { useState } from "react";
+import type { HiddenColumn } from "../../bindings/HiddenColumn";
 import type { UserTypeKind } from "../../bindings/UserTypeKind";
 import { useFixedRows } from "../../lib/fixedRows";
 import { describeError } from "../../lib/invoke";
+import { useToast } from "../../components/useToast";
+import { useHiddenColumns, useSetHidden } from "../agents/hooks";
 import { useDriver } from "../connections/hooks";
 import { formatBytes } from "../query-estimate/format";
 import { useColumnsOf, useIndexesOf, useRefreshSchemaTree, useSchemaTree } from "./hooks";
@@ -110,6 +113,7 @@ export function SchemaTree({ connectionId, onOpenDiagram, ...openers }: Props) {
 
       <div ref={setScroller} className="min-h-0 flex-1 overflow-auto">
         <Rows
+          connectionId={connectionId}
           rows={rows}
           scroller={scroller}
           onToggle={toggle}
@@ -122,11 +126,13 @@ export function SchemaTree({ connectionId, onOpenDiagram, ...openers }: Props) {
 }
 
 function Rows({
+  connectionId,
   rows,
   scroller,
   onToggle,
   ...openers
 }: {
+  connectionId: string;
   rows: TreeRow[];
   scroller: HTMLDivElement | null;
   onToggle: (id: string) => void;
@@ -153,7 +159,7 @@ function Rows({
             className="absolute flex w-full items-center"
             style={{ height: ROW_HEIGHT, transform: `translateY(${item.start}px)` }}
           >
-            <Row row={row} onToggle={onToggle} {...openers} />
+            <Row connectionId={connectionId} row={row} onToggle={onToggle} {...openers} />
           </li>
         );
       })}
@@ -162,12 +168,14 @@ function Rows({
 }
 
 function Row({
+  connectionId,
   row,
   onToggle,
   onOpenTable,
   onOpenRoutine,
   onOpenDiagram,
 }: {
+  connectionId: string;
   row: TreeRow;
   onToggle: (id: string) => void;
 } & Openers) {
@@ -179,20 +187,28 @@ function Row({
 
   if (row.kind === "column") {
     return (
-      <span
-        className={`flex w-full items-baseline gap-2 truncate py-0.5 pr-2 text-sm ${indent}`}
-        title={row.comment ?? undefined}
-      >
-        <span className={NAME}>{row.name}</span>
-        <span className="text-faint truncate text-xs">
-          {row.dataType}
-          {row.nullable ? "" : " not null"}
-        </span>
-        {row.comment && (
-          <span className="text-faint min-w-8 shrink-[2] truncate text-xs italic">
-            {row.comment}
+      <span className="hover:bg-base-200 group flex w-full min-w-0 items-center">
+        <span
+          className={`flex min-w-0 grow items-baseline gap-2 truncate py-0.5 pr-2 text-sm ${indent}`}
+          title={row.comment ?? undefined}
+        >
+          <span className={NAME}>{row.name}</span>
+          <span className="text-faint truncate text-xs">
+            {row.dataType}
+            {row.nullable ? "" : " not null"}
           </span>
-        )}
+          {row.comment && (
+            <span className="text-faint min-w-8 shrink-[2] truncate text-xs italic">
+              {row.comment}
+            </span>
+          )}
+        </span>
+        <HideFromAgents
+          connectionId={connectionId}
+          schema={row.schema}
+          table={row.table}
+          column={row.name}
+        />
       </span>
     );
   }
@@ -346,6 +362,40 @@ function Row({
         <span className="text-faint shrink-0 text-xs">{KIND_LABELS[row.tableKind]}</span>
       </button>
     </span>
+  );
+}
+
+/** Out of sight until the row is pointed at, unless it says the column is hidden. */
+function HideFromAgents({ connectionId, ...column }: { connectionId: string } & HiddenColumn) {
+  const { show } = useToast();
+  const columns = useHiddenColumns(connectionId);
+  const set = useSetHidden(connectionId);
+  if (!columns.data) return null;
+  const hidden = columns.data.some(
+    (other) =>
+      other.schema === column.schema &&
+      other.table === column.table &&
+      other.column === column.column,
+  );
+  const Icon = hidden ? EyeOff : Eye;
+
+  return (
+    <button
+      type="button"
+      className={`btn btn-ghost btn-xs btn-square mr-1 shrink-0 ${hidden ? "text-warning" : "text-faint opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}
+      aria-label={`Hide ${column.column} from agents`}
+      aria-pressed={hidden}
+      title={hidden ? "Hidden from agents. Click to show it to them" : "Hide from agents"}
+      disabled={set.isPending}
+      onClick={() =>
+        set.mutate(
+          { column, hidden: !hidden },
+          { onError: (error) => show(describeError(error), "error") },
+        )
+      }
+    >
+      <Icon className="size-3.5" />
+    </button>
   );
 }
 

@@ -12,6 +12,7 @@ const postgres: ConnectionRecord = {
   command_while_selected: false,
   production: false,
   open_to_agents: false,
+  agent_scan_limit: null,
   time_zone: null,
   created_at: "2026-01-01 00:00:00",
   config: { kind: "postgres", host: "localhost", port: 5432, database: "shop", username: "me" },

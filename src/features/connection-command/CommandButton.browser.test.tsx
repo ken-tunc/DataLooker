@@ -20,6 +20,7 @@ const connection: ConnectionRecord = {
   time_zone: null,
   production: false,
   open_to_agents: false,
+  agent_scan_limit: null,
   created_at: "2026-09-20T00:00:00Z",
 };
 

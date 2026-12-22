@@ -82,6 +82,9 @@ pub struct SaveConnectionInput {
     pub production: bool,
     /// Let agents see it and read what it holds.
     pub open_to_agents: bool,
+    /// The most bytes agents may scan in a day, or nothing for no limit.
+    #[ts(type = "number | null")]
+    pub agent_scan_limit: Option<i64>,
 }
 
 /// `stored` in the order `asked` names them, then the rest as they were.
@@ -122,6 +125,7 @@ async fn save(
         time_zone: given(input.time_zone.as_deref()),
         production: input.production,
         open_to_agents: input.open_to_agents,
+        agent_scan_limit: input.agent_scan_limit,
     };
     // Asked of the row rather than the keychain, which may ask the reader
     // whether the app may read it.
@@ -170,6 +174,11 @@ fn given(text: Option<&str>) -> Option<&str> {
 fn validate(input: &SaveConnectionInput) -> Result<(), AppError> {
     if input.label.trim().is_empty() {
         return Err(AppError::Validation("label is required".into()));
+    }
+    if input.agent_scan_limit.is_some_and(|limit| limit < 0) {
+        return Err(AppError::Validation(
+            "what agents may scan in a day cannot be negative".into(),
+        ));
     }
     match &input.config {
         DriverConfig::Postgres {
@@ -345,6 +354,7 @@ mod tests {
             command_while_selected: false,
             production: false,
             open_to_agents: false,
+            agent_scan_limit: None,
             time_zone: None,
         }
     }
@@ -420,6 +430,7 @@ mod tests {
                 command_while_selected: false,
                 production: false,
                 open_to_agents: false,
+                agent_scan_limit: None,
                 time_zone: Some(" ".into()),
                 ..input(None, "Local", Some("hunter2"))
             },

@@ -6,7 +6,10 @@ use tokio::sync::broadcast::{error::RecvError, Receiver};
 use crate::app::agents::AgentAccess;
 use crate::app::sharing::{SharedCells, SharedSummary};
 use crate::app::App;
-use crate::commands::{agent_handoff, agent_note, agent_shown, AgentAccessArgs};
+use crate::commands::{
+    agent_handoff, agent_note, agent_shown, AgentAccessArgs, ConnectionArgs, HiddenColumnArgs,
+};
+use crate::db::limits::HiddenColumn;
 use crate::error::AppError;
 
 #[tauri::command]
@@ -20,6 +23,27 @@ pub async fn set_agent_access(
     app: State<'_, Arc<App>>,
 ) -> Result<AgentAccess, AppError> {
     app.set_agent_access(args.enabled).await
+}
+
+#[tauri::command]
+pub async fn hidden_columns(
+    args: ConnectionArgs,
+    app: State<'_, Arc<App>>,
+) -> Result<Vec<HiddenColumn>, AppError> {
+    app.hidden_columns(&args.connection_id).await
+}
+
+#[tauri::command]
+pub async fn hide_column(args: HiddenColumnArgs, app: State<'_, Arc<App>>) -> Result<(), AppError> {
+    app.hide_column(&args.connection_id, &args.column).await
+}
+
+#[tauri::command]
+pub async fn unhide_column(
+    args: HiddenColumnArgs,
+    app: State<'_, Arc<App>>,
+) -> Result<(), AppError> {
+    app.unhide_column(&args.connection_id, &args.column).await
 }
 
 #[tauri::command]

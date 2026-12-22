@@ -2,6 +2,7 @@ mod ddl;
 mod diagram;
 mod edit;
 mod explain;
+mod hidden;
 mod keys;
 mod preview;
 mod query;
@@ -20,8 +21,10 @@ use sqlx::{ConnectOptions, Connection, Executor, PgConnection};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
+use crate::db::limits::HiddenColumn;
 pub use crate::drivers::postgres::edit::{Edits, Plan};
 pub use crate::drivers::postgres::explain::statement as explain_statement;
+pub(crate) use crate::drivers::postgres::hidden::gone;
 pub use crate::drivers::postgres::risks::risks;
 use crate::drivers::{
     Column, DriverError, Index, Preview, QueryPlan, QueryResult, SchemaDiagram, SchemaTree,
@@ -108,27 +111,79 @@ impl PostgresSession {
         .await
     }
 
-    /// For a caller that may only read. A transaction begun `READ ONLY` cannot
-    /// be made anything else, and the server enforces it down to a function
-    /// called from a `SELECT`; a session default could be `SET` off.
+    /// For a caller that may only read, and is not given the `hidden` columns.
+    /// A transaction begun `READ ONLY` cannot be made anything else, and the
+    /// server enforces it down to a function called from a `SELECT`; a session
+    /// default could be `SET` off.
     pub async fn execute_reading(
         &self,
         sql: &str,
+        hidden: &[HiddenColumn],
         row_limit: usize,
         cancel: &CancellationToken,
     ) -> Result<QueryResult, AppError> {
         let started = Instant::now();
+        self.reading(cancel, async |conn| {
+            let kept = hidden::rewrite(conn, sql, hidden).await?;
+            query::execute(conn, &kept.sql, row_limit, started)
+                .await
+                .map_err(|e| hidden::explained(e, &kept.hidden))
+        })
+        .await
+    }
+
+    /// `sql`'s plan, for the same caller.
+    pub async fn explain_reading(
+        &self,
+        sql: &str,
+        analyze: bool,
+        hidden: &[HiddenColumn],
+        cancel: &CancellationToken,
+    ) -> Result<QueryPlan, AppError> {
+        let started = Instant::now();
+        self.reading(cancel, async |conn| {
+            let kept = hidden::rewrite(conn, sql, hidden).await?;
+            let plan = explain::plan(conn, &explain::statement(&kept.sql, analyze))
+                .await
+                .map_err(|e| hidden::explained(e, &kept.hidden))?;
+            Ok(QueryPlan {
+                plan,
+                elapsed_ms: started.elapsed().as_millis().try_into().unwrap_or(u32::MAX),
+            })
+        })
+        .await
+    }
+
+    /// See `hidden::returned`.
+    pub async fn returned(
+        &self,
+        sql: &str,
+        hidden: &[HiddenColumn],
+    ) -> Result<(Vec<String>, Vec<String>), AppError> {
+        self.reading(&CancellationToken::new(), async |conn| {
+            hidden::returned(conn, sql, hidden).await
+        })
+        .await
+    }
+
+    async fn reading<T>(
+        &self,
+        cancel: &CancellationToken,
+        work: impl AsyncFnOnce(&mut PgConnection) -> Result<T, DriverError>,
+    ) -> Result<T, AppError> {
         self.with_connection(cancel, async |conn| {
             conn.execute("BEGIN READ ONLY").await?;
-            let result = query::execute(conn, sql, row_limit, started).await;
+            let result = work(conn).await;
             // A transaction that will not end leaves a connection in an unknown
             // state, so it is dropped.
             match (result, conn.execute("ROLLBACK").await) {
-                (result, Ok(_)) => Ok(result?),
-                (result, Err(ending)) => Err(DriverError::Broken(match result {
-                    Ok(_) => format!("the read-only transaction would not end: {ending}"),
-                    Err(e) => format!("{e}, and the transaction would not end: {ending}"),
-                })),
+                (result, Ok(_)) => result,
+                (result, Err(ending)) => {
+                    Err(DriverError::Broken(match result.map_err(AppError::from) {
+                        Ok(_) => format!("the read-only transaction would not end: {ending}"),
+                        Err(e) => format!("{e}, and the transaction would not end: {ending}"),
+                    }))
+                }
             }
         })
         .await
@@ -371,6 +426,10 @@ async fn connect(options: &PgConnectOptions) -> Result<PgConnection, AppError> {
         .await
         .map_err(|_| AppError::Timeout)?
         .map_err(AppError::from)
+}
+
+pub fn select_all(schema: &str, table: &str) -> String {
+    format!("SELECT * FROM {}.{}", quote(schema), quote(table))
 }
 
 fn quote(identifier: &str) -> String {

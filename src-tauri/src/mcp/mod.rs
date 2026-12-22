@@ -254,6 +254,7 @@ mod tests {
             command_while_selected: false,
             production: false,
             open_to_agents: true,
+            agent_scan_limit: None,
             time_zone: None,
         })
         .await

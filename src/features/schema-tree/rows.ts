@@ -58,7 +58,15 @@ export type TreeRow = { id: string; indent: number } &
         comment: string | null;
         expanded: boolean;
       }
-    | { kind: "column"; name: string; dataType: string; nullable: boolean; comment: string | null }
+    | {
+        kind: "column";
+        schema: string;
+        table: string;
+        name: string;
+        dataType: string;
+        nullable: boolean;
+        comment: string | null;
+      }
     | {
         kind: "routine";
         schema: string;
@@ -229,6 +237,8 @@ function tableRows(
     ...state.columns.map((column): TreeRow => ({
       kind: "column",
       id: columnRowId(schema, table.name, column.name),
+      schema,
+      table: table.name,
       indent: under,
       name: column.name,
       dataType: column.data_type,

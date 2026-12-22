@@ -154,6 +154,9 @@ pub struct Held {
     /// What whoever made the column wrote about it: often what it means, or
     /// in what unit it is kept.
     pub comment: Option<String>,
+    /// True when the reader keeps its values from you. No statement may use
+    /// it, in a filter or a join either, and `SELECT *` leaves it out.
+    pub hidden: bool,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -241,6 +244,9 @@ pub struct Scan {
     /// Partitioned tables the statement names but never filters on the column
     /// they are partitioned by, so every partition is read.
     pub unpruned: Vec<Unfiltered>,
+    /// Bytes you may still scan today on this connection; a statement over it
+    /// is refused before it runs. Null when the reader set no limit.
+    pub left_today: Option<u64>,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
@@ -410,6 +416,10 @@ impl Agent {
                 .columns
                 .into_iter()
                 .map(|column| Held {
+                    hidden: described
+                        .hidden
+                        .iter()
+                        .any(|hidden| hidden.eq_ignore_ascii_case(&column.name)),
                     name: column.name,
                     data_type: column.data_type,
                     nullable: column.nullable,
@@ -544,7 +554,9 @@ impl Agent {
             .estimate_query(&connection_id, Whose::Agent, &sql)
             .await
             .map_err(refused)?;
+        let left_today = self.app.scan_left(&connection_id).await.map_err(refused)?;
         Ok(Json(Scan {
+            left_today,
             bytes: estimate.bytes,
             at_least: estimate.at_least,
             unpruned: estimate
@@ -700,7 +712,7 @@ impl Agent {
 
     #[tool(
         name = "query_history",
-        description = "What has been run against a connection lately, by the person at the window as well as through here. Newest first."
+        description = "What has been run against a connection lately, by the person at the window as well as through here. Newest first. Where the reader hides a column from you, only what was run through here."
     )]
     async fn query_history(
         &self,
@@ -758,7 +770,9 @@ impl Agent {
              list_templates before writing your own. When they ask about cells \
              they selected, read shared_cells; to show them the rows behind an \
              answer, use show_rows. When you learn what a table or column means \
-             that its schema does not say, suggest_note."
+             that its schema does not say, suggest_note. A column \
+             describe_table lists as hidden is one the reader keeps from you: no \
+             statement can use it."
                 .to_string(),
         );
         about
@@ -900,6 +914,7 @@ mod tests {
             command_while_selected: false,
             production: false,
             open_to_agents: false,
+            agent_scan_limit: None,
             time_zone: None,
             created_at: "2026-09-26T00:00:00Z".into(),
         }
@@ -1102,6 +1117,7 @@ mod tests {
                     command_while_selected: false,
                     production: false,
                     open_to_agents,
+                    agent_scan_limit: None,
                     time_zone: None,
                 })
                 .await
@@ -1206,6 +1222,7 @@ mod tests {
                 command_while_selected: false,
                 production: false,
                 open_to_agents: true,
+                agent_scan_limit: None,
                 time_zone: None,
             })
             .await

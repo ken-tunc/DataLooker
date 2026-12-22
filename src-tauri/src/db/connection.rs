@@ -60,6 +60,10 @@ pub struct ConnectionRecord {
     pub production: bool,
     /// Whether an agent may see it. One that may not is not told it exists.
     pub open_to_agents: bool,
+    /// The most bytes agents may scan in a day, or nothing for no limit; see
+    /// `limits`. Well within a JSON number's exact range.
+    #[ts(type = "number | null")]
+    pub agent_scan_limit: Option<i64>,
     pub created_at: String,
 }
 
@@ -71,11 +75,12 @@ pub struct ConnectionFields<'a> {
     pub time_zone: Option<&'a str>,
     pub production: bool,
     pub open_to_agents: bool,
+    pub agent_scan_limit: Option<i64>,
 }
 
 pub async fn list_all(pool: &SqlitePool) -> Result<Vec<ConnectionRecord>, AppError> {
     let rows = sqlx::query(
-        "SELECT id, label, config, command, command_while_selected, time_zone, production, open_to_agents, created_at FROM connections
+        "SELECT id, label, config, command, command_while_selected, time_zone, production, open_to_agents, agent_scan_limit, created_at FROM connections
          ORDER BY position, created_at, id",
     )
     .fetch_all(pool)
@@ -85,7 +90,7 @@ pub async fn list_all(pool: &SqlitePool) -> Result<Vec<ConnectionRecord>, AppErr
 
 pub async fn find_by_id(pool: &SqlitePool, id: &str) -> Result<Option<ConnectionRecord>, AppError> {
     let row = sqlx::query(
-        "SELECT id, label, config, command, command_while_selected, time_zone, production, open_to_agents, created_at FROM connections WHERE id = ?1",
+        "SELECT id, label, config, command, command_while_selected, time_zone, production, open_to_agents, agent_scan_limit, created_at FROM connections WHERE id = ?1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -100,8 +105,8 @@ pub async fn insert<'e>(
 ) -> Result<(), AppError> {
     // A new connection goes to the end of the rail.
     sqlx::query(
-        "INSERT INTO connections (id, label, config, command, command_while_selected, time_zone, production, open_to_agents, position)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, (SELECT COALESCE(MAX(position) + 1, 0) FROM connections))",
+        "INSERT INTO connections (id, label, config, command, command_while_selected, time_zone, production, open_to_agents, agent_scan_limit, position)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, (SELECT COALESCE(MAX(position) + 1, 0) FROM connections))",
     )
     .bind(id)
     .bind(fields.label)
@@ -111,6 +116,7 @@ pub async fn insert<'e>(
     .bind(fields.time_zone)
     .bind(fields.production)
     .bind(fields.open_to_agents)
+    .bind(fields.agent_scan_limit)
     .execute(executor)
     .await?;
     Ok(())
@@ -148,7 +154,7 @@ pub async fn update<'e>(
     let result = sqlx::query(
         "UPDATE connections
          SET label = ?2, config = ?3, command = ?4, command_while_selected = ?5, time_zone = ?6,
-             production = ?7, open_to_agents = ?8
+             production = ?7, open_to_agents = ?8, agent_scan_limit = ?9
          WHERE id = ?1",
     )
     .bind(id)
@@ -159,6 +165,7 @@ pub async fn update<'e>(
     .bind(fields.time_zone)
     .bind(fields.production)
     .bind(fields.open_to_agents)
+    .bind(fields.agent_scan_limit)
     .execute(executor)
     .await?;
     Ok(result.rows_affected() > 0)
@@ -190,6 +197,7 @@ fn row_to_record(row: &sqlx::sqlite::SqliteRow) -> Result<ConnectionRecord, AppE
         time_zone: row.try_get("time_zone")?,
         production: row.try_get("production")?,
         open_to_agents: row.try_get("open_to_agents")?,
+        agent_scan_limit: row.try_get("agent_scan_limit")?,
         created_at: row.try_get("created_at")?,
     })
 }
@@ -216,6 +224,7 @@ mod tests {
             command_while_selected: false,
             production: false,
             open_to_agents: false,
+            agent_scan_limit: None,
             time_zone: None,
         }
     }
@@ -465,6 +474,7 @@ mod tests {
             "id-1",
             ConnectionFields {
                 open_to_agents: true,
+                agent_scan_limit: None,
                 ..fields("Local", &config)
             },
         )

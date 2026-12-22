@@ -151,11 +151,7 @@ fn tokens(sql: &str) -> impl Iterator<Item = Token> + '_ {
                         semicolon: true,
                     });
                 }
-                b'-' if bytes.get(at + 1) == Some(&b'-') => at = line_end(bytes, at),
-                b'#' => at = line_end(bytes, at),
-                b'/' if bytes.get(at + 1) == Some(&b'*') => {
-                    at = find(bytes, at + 2, b"*/").map_or(bytes.len(), |end| end + 2);
-                }
+                b'-' | b'#' | b'/' => at = comment(bytes, at).unwrap_or(at + 1),
                 quote @ (b'\'' | b'"' | b'`') => at = quoted(bytes, at, quote),
                 byte if byte.is_ascii_alphabetic() || byte == b'_' => {
                     while at < bytes.len()
@@ -188,6 +184,15 @@ fn tokens(sql: &str) -> impl Iterator<Item = Token> + '_ {
     })
 }
 
+/// Past the comment opening at `from`, if one does.
+pub(super) fn comment(bytes: &[u8], from: usize) -> Option<usize> {
+    match (bytes[from], bytes.get(from + 1)) {
+        (b'#', _) | (b'-', Some(b'-')) => Some(line_end(bytes, from)),
+        (b'/', Some(b'*')) => Some(find(bytes, from + 2, b"*/").map_or(bytes.len(), |end| end + 2)),
+        _ => None,
+    }
+}
+
 fn line_end(bytes: &[u8], from: usize) -> usize {
     find(bytes, from, b"\n").unwrap_or(bytes.len())
 }
@@ -202,7 +207,7 @@ fn find(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
 
 /// Past the literal or name opening at `from`, triple-quoted or not. An
 /// unterminated one runs to the end, as BigQuery would refuse it anyway.
-fn quoted(bytes: &[u8], from: usize, quote: u8) -> usize {
+pub(super) fn quoted(bytes: &[u8], from: usize, quote: u8) -> usize {
     let triple = [quote; 3];
     if quote != b'`' && bytes[from..].starts_with(&triple) {
         return find(bytes, from + 3, &triple).map_or(bytes.len(), |end| end + 3);

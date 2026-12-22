@@ -325,6 +325,23 @@ export function ConnectionFormDialog({ mode, source, onClose }: Props) {
               />
               Open to agents: they can list it and read what it holds
             </label>
+
+            {values.kind === "bigquery" && (
+              <Field
+                id={`${fieldId}-scan-limit`}
+                label="Agents' daily scan limit (GiB)"
+                error={errors.agentScanLimit}
+                hint="A query that would pass it is refused before it runs. Leave blank for no limit."
+              >
+                <input
+                  id={`${fieldId}-scan-limit`}
+                  className={inputClass(errors.agentScanLimit)}
+                  inputMode="decimal"
+                  value={values.agentScanLimit}
+                  onChange={(event) => update("agentScanLimit", event.target.value)}
+                />
+              </Field>
+            )}
           </fieldset>
 
           <div className="modal-action">

@@ -40,6 +40,7 @@ use crate::app::App;
 use crate::commands::files::SaveTextFileArgs;
 use crate::db::connection::ConnectionRecord;
 use crate::db::history::HistoryEntry;
+use crate::db::limits::HiddenColumn;
 use crate::db::note::TableNote;
 use crate::db::tabs::SavedTabs;
 use crate::drivers::bigquery::Estimate;
@@ -165,6 +166,9 @@ commands! {
     lsp::install_language_server(ConnectionArgs) -> ();
     agents::agent_access() -> AgentAccess;
     agents::set_agent_access(AgentAccessArgs) -> AgentAccess;
+    agents::hidden_columns(ConnectionArgs) -> Vec<HiddenColumn>;
+    agents::hide_column(HiddenColumnArgs) -> ();
+    agents::unhide_column(HiddenColumnArgs) -> ();
     agents::share_cells(SharedCells) -> ();
     agents::shared_cells() -> Option<SharedSummary>;
     agents::stop_sharing() -> ();
@@ -316,6 +320,14 @@ pub struct CompleteArgs {
 #[ts(export, export_to = "../../src/bindings/")]
 pub struct AgentAccessArgs {
     pub enabled: bool,
+}
+
+/// A column to keep from agents, or to stop keeping from them.
+#[derive(Debug, Deserialize, TS)]
+#[ts(export, export_to = "../../src/bindings/")]
+pub struct HiddenColumnArgs {
+    pub connection_id: String,
+    pub column: HiddenColumn,
 }
 
 /// What the backend announces unasked, each with what it carries. `emit` is

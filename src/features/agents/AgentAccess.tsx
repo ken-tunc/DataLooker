@@ -5,7 +5,14 @@ import { describeError } from "../../lib/invoke";
 import { useConnections } from "../connections/hooks";
 import { useNotes, useNotesFollowAgents } from "../notes/hooks";
 import { NotesDialog } from "../notes/NotesDialog";
-import { useAgentAccess, useSetAgentAccess, useSharedCells, useStopSharing } from "./hooks";
+import {
+  useAgentAccess,
+  useHiddenColumns,
+  useSetAgentAccess,
+  useSetHidden,
+  useSharedCells,
+  useStopSharing,
+} from "./hooks";
 
 /**
  * Shut until the reader opens it: anything on this machine could ask a port
@@ -135,12 +142,63 @@ function OpenConnections() {
   const open = connections.data.filter((connection) => connection.open_to_agents);
 
   return (
-    <p className="py-2 text-sm">
-      {open.length === 0
-        ? "No connection is open to agents."
-        : `Open to agents: ${open.map((connection) => connection.label).join(", ")}.`}{" "}
-      <span className="text-muted">Edit a connection to change this.</span>
-    </p>
+    <>
+      <p className="py-2 text-sm">
+        {open.length === 0
+          ? "No connection is open to agents."
+          : `Open to agents: ${open.map((connection) => connection.label).join(", ")}.`}{" "}
+        <span className="text-muted">Edit a connection to change this.</span>
+      </p>
+      {open.map(({ id, label }) => (
+        <HiddenColumns key={id} connectionId={id} label={label} />
+      ))}
+    </>
+  );
+}
+
+/**
+ * Here as well as in the schema tree, since a column that was dropped or
+ * renamed has no row there and stops every agent's query until it is let go.
+ */
+function HiddenColumns({ connectionId, label }: { connectionId: string; label: string }) {
+  const hidden = useHiddenColumns(connectionId);
+  const set = useSetHidden(connectionId);
+  const { show } = useToast();
+  if (hidden.isError) {
+    return <p className="text-error py-1 text-sm">{describeError(hidden.error)}</p>;
+  }
+  if (!hidden.data || hidden.data.length === 0) return null;
+
+  return (
+    <div className="py-1 text-sm">
+      <h4 id={`hidden-${connectionId}`}>Hidden from agents in {label}</h4>
+      <ul aria-labelledby={`hidden-${connectionId}`} className="max-h-40 overflow-y-auto">
+        {hidden.data.map((column) => {
+          const name = `${column.schema}.${column.table}.${column.column}`;
+          return (
+            <li key={JSON.stringify(column)} className="flex items-center gap-2">
+              <span className="grow truncate" title={name}>
+                {name}
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs shrink-0"
+                aria-label={`Show ${name} to agents`}
+                disabled={set.isPending}
+                onClick={() =>
+                  set.mutate(
+                    { column, hidden: false },
+                    { onError: (error) => show(describeError(error), "error") },
+                  )
+                }
+              >
+                Show
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 
