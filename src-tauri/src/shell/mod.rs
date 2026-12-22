@@ -7,19 +7,18 @@ mod session;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-pub use session::{shell_for, GroupKill, ShellExit, ShellRun};
+pub use session::{shell_for, GroupKill, ShellExit, ShellRun, ShellStart};
 
 /// What is running, by connection; a connection runs one command.
 #[derive(Default)]
 pub struct ShellRegistry {
     running: Mutex<HashMap<String, Arc<ShellRun>>>,
+    /// The command that last ended well, by the port it was to forward: one
+    /// like `ssh -f` leaves its tunnel there with no run to show for it.
+    left: Mutex<HashMap<u16, String>>,
 }
 
 impl ShellRegistry {
-    pub fn is_running(&self, connection_id: &str) -> bool {
-        self.running.lock().unwrap().contains_key(connection_id)
-    }
-
     pub fn get(&self, connection_id: &str) -> Option<Arc<ShellRun>> {
         self.running.lock().unwrap().get(connection_id).cloned()
     }
@@ -54,6 +53,38 @@ impl ShellRegistry {
             .collect()
     }
 
+    /// Those expected to forward `port` on this machine.
+    pub fn forwarding(&self, port: u16) -> Vec<Arc<ShellRun>> {
+        self.running
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|run| run.local_port == Some(port))
+            .cloned()
+            .collect()
+    }
+
+    pub fn any_for_agent(&self) -> bool {
+        self.running
+            .lock()
+            .unwrap()
+            .values()
+            .any(|run| run.is_for_agent())
+    }
+
+    pub fn leave(&self, port: u16, command: &str) {
+        self.left.lock().unwrap().insert(port, command.to_string());
+    }
+
+    pub fn left_on(&self, port: u16) -> Option<String> {
+        self.left.lock().unwrap().get(&port).cloned()
+    }
+
+    /// For a port found with nothing on it.
+    pub fn forget_left(&self, port: u16) {
+        self.left.lock().unwrap().remove(&port);
+    }
+
     pub fn running(&self) -> Vec<String> {
         self.running.lock().unwrap().keys().cloned().collect()
     }
@@ -67,7 +98,6 @@ mod tests {
     fn one_command_to_a_connection() {
         let registry = ShellRegistry::default();
         assert!(registry.insert(ShellRun::for_registry_test("c1")));
-        assert!(registry.is_running("c1"));
         assert!(registry.get("c1").is_some());
         assert!(registry.get("c2").is_none());
         assert!(!registry.insert(ShellRun::for_registry_test("c1")));
@@ -80,7 +110,7 @@ mod tests {
         registry.insert(run.clone());
 
         assert!(registry.remove_run("c1", &run.id).is_some());
-        assert!(!registry.is_running("c1"));
+        assert!(registry.get("c1").is_none());
         assert!(registry.remove_run("c1", &run.id).is_none());
     }
 
@@ -94,7 +124,7 @@ mod tests {
         registry.insert(second.clone());
 
         assert!(registry.remove_run("c1", &first.id).is_none());
-        assert!(registry.is_running("c1"));
+        assert!(registry.get("c1").is_some());
         assert!(registry.remove_run("c1", &second.id).is_some());
     }
 

@@ -4,7 +4,7 @@ import type { ConnectionRecord } from "../../bindings/ConnectionRecord";
 import { useToast } from "../../components/useToast";
 import { describeError } from "../../lib/invoke";
 import { AgentAccess } from "../agents/AgentAccess";
-import { useCommandExits, useRunningCommands } from "../connection-command/hooks";
+import { useCommandEvents, useRunningCommands } from "../connection-command/hooks";
 import { ConnectionFormDialog } from "./ConnectionFormDialog";
 import { DriverIcon } from "./DriverIcon";
 import { describeConnection } from "./driver";
@@ -57,7 +57,7 @@ export function ConnectionRail({ selectedId, onSelect, onShowShortcuts }: Props)
   }
 
   // The rail is always mounted, whichever connection is in front.
-  useCommandExits();
+  useCommandEvents();
 
   // Wide enough for the window's traffic-light buttons over its top.
   return (

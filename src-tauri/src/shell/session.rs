@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -33,6 +34,12 @@ pub struct ShellExit {
     pub output: String,
 }
 
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings/")]
+pub struct ShellStart {
+    pub connection_id: String,
+}
+
 /// One running command. Holding this does not keep the process alive: once
 /// `watch` has it, the child belongs to the watching task.
 pub struct ShellRun {
@@ -40,6 +47,11 @@ pub struct ShellRun {
     /// New for every spawn, so that the watcher can take itself out of the
     /// registry on exit without evicting the run that replaced it.
     pub id: String,
+    pub command: String,
+    /// The port on this machine it is expected to forward, if any.
+    pub local_port: Option<u16>,
+    /// Started for an agent, and not since asked for by the reader.
+    for_agent: AtomicBool,
     /// The group the shell leads; its id is the shell's pid.
     group: Option<i32>,
     child: Mutex<Option<Child>>,
@@ -47,10 +59,17 @@ pub struct ShellRun {
     stop: Mutex<Option<oneshot::Sender<()>>>,
     /// Cancelled once the watcher has reaped the shell.
     reaped: CancellationToken,
+    /// Cancelled with `reaped`, unless the command ended well.
+    failed: CancellationToken,
 }
 
 impl ShellRun {
-    pub fn spawn(connection_id: String, command: &str) -> Result<Arc<Self>, AppError> {
+    pub fn spawn(
+        connection_id: String,
+        command: &str,
+        local_port: Option<u16>,
+        for_agent: bool,
+    ) -> Result<Arc<Self>, AppError> {
         let (shell, login) = shell_for(std::env::var("SHELL").ok());
         let mut spawned = Command::new(&shell);
         if login {
@@ -76,12 +95,32 @@ impl ShellRun {
         Ok(Arc::new(Self {
             connection_id,
             id: uuid::Uuid::new_v4().to_string(),
+            command: command.to_string(),
+            local_port,
+            for_agent: AtomicBool::new(for_agent),
             group: child.id().map(|pid| pid as i32),
             child: Mutex::new(Some(child)),
             output: Arc::new(Mutex::new(VecDeque::new())),
             stop: Mutex::new(None),
             reaped: CancellationToken::new(),
+            failed: CancellationToken::new(),
         }))
+    }
+
+    pub fn is_for_agent(&self) -> bool {
+        self.for_agent.load(Ordering::Relaxed)
+    }
+
+    /// The reader wants it too, so it no longer gives way to another of theirs.
+    pub fn keep_for_reader(&self) {
+        self.for_agent.store(false, Ordering::Relaxed);
+    }
+
+    /// Cancelled once this run has failed or been stopped. One that ended well
+    /// (`ssh -f`, `docker compose up -d`) may have left what it started. A
+    /// token, so that waiting on it does not hold the run.
+    pub fn failed(&self) -> CancellationToken {
+        self.failed.clone()
     }
 
     /// Read what the command writes and wait for it to end. Call this once,
@@ -105,8 +144,10 @@ impl ShellRun {
 
         let connection_id = self.connection_id.clone();
         let run_id = self.id.clone();
+        let left = self.local_port.map(|port| (port, self.command.clone()));
         let output = self.output.clone();
         let reaped = self.reaped.clone();
+        let failed = self.failed.clone();
         // Armed until the leader is reaped, so a task dropped as the app quits
         // takes the group with it; `kill_on_drop` would orphan what the shell
         // forked.
@@ -126,6 +167,9 @@ impl ShellRun {
                 }
                 status = child.wait() => (status.ok().and_then(|status| status.code()), false),
             };
+            if code != Some(0) {
+                failed.cancel();
+            }
             reaped.cancel();
             // Once the leader is reaped the group id may be reused, and a
             // command that ended on its own (`ssh -f`) meant to leave its
@@ -147,6 +191,9 @@ impl ShellRun {
                 give_up.1.abort();
             }
 
+            if let (Some(0), Some((port, command))) = (code, left) {
+                registry.leave(port, &command);
+            }
             // Before announcing, so a listener that asks what is running agrees.
             registry.remove_run(&connection_id, &run_id);
             let _ = exits.send(ShellExit {
@@ -186,11 +233,15 @@ impl ShellRun {
         Arc::new(Self {
             connection_id: connection_id.to_string(),
             id: uuid::Uuid::new_v4().to_string(),
+            command: String::new(),
+            local_port: None,
+            for_agent: AtomicBool::new(false),
             group: None,
             child: Mutex::new(None),
             output: Arc::new(Mutex::new(VecDeque::new())),
             stop: Mutex::new(None),
             reaped: CancellationToken::new(),
+            failed: CancellationToken::new(),
         })
     }
 }
@@ -262,7 +313,7 @@ mod tests {
     async fn run(command: &str) -> (ShellExit, Arc<ShellRun>, Arc<ShellRegistry>) {
         let registry = registry();
         let (exits, mut heard) = broadcast::channel(4);
-        let session = ShellRun::spawn("c1".to_string(), command).unwrap();
+        let session = ShellRun::spawn("c1".to_string(), command, None, false).unwrap();
         assert!(registry.insert(session.clone()));
         session.watch(registry.clone(), exits);
         let exit = heard.recv().await.unwrap();
@@ -295,7 +346,7 @@ mod tests {
     async fn stopping_ends_a_command_that_would_not_end() {
         let registry = registry();
         let (exits, mut heard) = broadcast::channel(4);
-        let session = ShellRun::spawn("c1".to_string(), "sleep 120").unwrap();
+        let session = ShellRun::spawn("c1".to_string(), "sleep 120", None, false).unwrap();
         registry.insert(session.clone());
         session.watch(registry.clone(), exits);
 
@@ -314,7 +365,7 @@ mod tests {
     async fn stopping_returns_once_the_command_is_gone() {
         let registry = registry();
         let (exits, _heard) = broadcast::channel(4);
-        let session = ShellRun::spawn("c1".to_string(), "sleep 120").unwrap();
+        let session = ShellRun::spawn("c1".to_string(), "sleep 120", None, false).unwrap();
         registry.insert(session.clone());
         session.watch(registry.clone(), exits);
 

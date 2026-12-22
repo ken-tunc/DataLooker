@@ -276,6 +276,23 @@ describe("a connection's command", () => {
     expect(ipc.calls.map((call) => call.command)).not.toContain("running_connection_commands");
   });
 
+  it("shows one that was started for an agent", async () => {
+    let running: string[] = [];
+    const { ipc, screen } = await sidebar({
+      list_connections: [tunnelled],
+      running_connection_commands: () => running,
+    });
+    await expect
+      .poll(() => ipc.calls.map((call) => call.command))
+      .toContain("running_connection_commands");
+    expect(screen.getByText("Command running").elements()).toEqual([]);
+
+    running = ["id-1"];
+    ipc.emit("shell:start", { connection_id: "id-1" });
+
+    await expect.element(screen.getByText("Command running")).toBeInTheDocument();
+  });
+
   it("tells the reader when one dies on its own, and what it last said", async () => {
     const { ipc, screen } = await sidebar({
       list_connections: [tunnelled],

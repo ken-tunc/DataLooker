@@ -50,7 +50,7 @@ use crate::drivers::{
 };
 use crate::error::AppError;
 use crate::lsp::{LanguageServerState, LspExit, LspMessage};
-use crate::shell::ShellExit;
+use crate::shell::{ShellExit, ShellStart};
 
 /// One command, as the frontend sees it: what it sends and what comes back.
 /// The fields are never read — the type is here to be written out.
@@ -356,6 +356,7 @@ macro_rules! events {
 }
 
 events! {
+    shell_start = "shell:start" => ShellStart;
     shell_exit = "shell:exit" => ShellExit;
     lsp_message = "lsp:message" => LspMessage;
     lsp_exit = "lsp:exit" => LspExit;
