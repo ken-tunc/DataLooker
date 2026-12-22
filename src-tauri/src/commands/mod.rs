@@ -45,7 +45,7 @@ use crate::db::template::QueryTemplate;
 use crate::drivers::bigquery::Estimate;
 use crate::drivers::{
     Column, Index, QueryPlan, QueryResult, Risk, SchemaDiagram, SchemaTree, TableDefinition,
-    TableKeys, TablePage, TableShape, TransactionState,
+    TableKeys, TablePage, TableShape, TransactionState, Trial,
 };
 use crate::error::AppError;
 use crate::lsp::{LanguageServerState, LspExit, LspMessage};
@@ -125,6 +125,7 @@ commands! {
     query::test_connection(ConnectionArgs) -> u32;
     query::execute_query(ExecuteQueryArgs) -> QueryResult;
     query::explain_query(ExplainQueryArgs) -> QueryPlan;
+    query::try_change(ExecuteQueryArgs) -> Trial;
     query::cancel_query(CancelQueryArgs) -> ();
     query::transaction_state(ConnectionArgs) -> TransactionState;
     query::estimate_query(EstimateQueryArgs) -> Estimate;

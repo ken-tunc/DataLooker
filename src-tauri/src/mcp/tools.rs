@@ -71,7 +71,8 @@ pub struct Ran {
     pub error: Option<String>,
     /// `reader` for what the person at the window ran, `agent` for what was
     /// run through here, `handoff` for what was opened in the reader's editor
-    /// through here and did not run.
+    /// through here and did not run, `trial` for a change the person ran and
+    /// rolled back to see what it would do.
     pub source: String,
 }
 
@@ -486,7 +487,7 @@ impl Agent {
 
     #[tool(
         name = "open_in_editor",
-        description = "Hand a statement you may not run — a migration, an UPDATE that fixes data — to the person at the window. It opens in a new editor tab on that connection and nothing runs: they read it and run it, or not. At most five a minute."
+        description = "Hand a statement you may not run — a migration, an UPDATE that fixes data — to the person at the window. It opens in a new editor tab on that connection and nothing runs: they read it and run it, or not. On PostgreSQL they can first try a single INSERT, UPDATE or DELETE, which rolls it back and shows them each row before and after, so hand over one statement at a time where you can. At most five a minute."
     )]
     async fn open_in_editor(
         &self,
@@ -650,6 +651,7 @@ impl Agent {
                         crate::db::history::Source::Reader => "reader".to_string(),
                         crate::db::history::Source::Agent => "agent".to_string(),
                         crate::db::history::Source::Handoff => "handoff".to_string(),
+                        crate::db::history::Source::Trial => "trial".to_string(),
                     },
                 })
                 .collect(),

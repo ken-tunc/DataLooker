@@ -2,15 +2,17 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import type { QueryPlan } from "../../bindings/QueryPlan";
 import type { QueryResult } from "../../bindings/QueryResult";
-import { cancelQuery, executeQuery, explainQuery } from "../../lib/commands";
+import type { Trial } from "../../bindings/Trial";
+import { cancelQuery, executeQuery, explainQuery, tryChange } from "../../lib/commands";
 import { IpcError } from "../../lib/invoke";
 import { historyKeys } from "../query-history/keys";
 import { transactionKeys } from "../transaction/keys";
 
-/** What the editor asks of the database: its statements' rows, or one's plan. */
+/** What the editor asks of the database: its statements' rows, one's plan, or what one would change. */
 export type Request =
   | { kind: "rows"; statements: string[] }
-  | { kind: "plan"; sql: string; analyze: boolean };
+  | { kind: "plan"; sql: string; analyze: boolean }
+  | { kind: "trial"; sql: string };
 
 /**
  * `results` holds one per statement that ran, in order. When the run stopped
@@ -24,10 +26,10 @@ export type Ran = {
   error: unknown;
 };
 
-export type Outcome = Ran | { kind: "plan"; plan: QueryPlan };
+export type Outcome = Ran | { kind: "plan"; plan: QueryPlan } | { kind: "trial"; trial: Trial };
 
 /**
- * One runner for rows and plans, so the results pane shows whichever came
+ * One runner for rows, plans and trials, so the results pane shows whichever came
  * last. Cancelling is a second command, sent with the id minted here.
  */
 export function useQueryRunner(connectionId: string) {
@@ -37,11 +39,12 @@ export function useQueryRunner(connectionId: string) {
   const stopped = useRef(false);
   const queryClient = useQueryClient();
 
-  async function execute(sql: string) {
+  /** Holds the id a cancel is sent with for as long as the statement runs. */
+  async function cancellable<T>(send: (queryId: string) => Promise<T>): Promise<T> {
     const queryId = crypto.randomUUID();
     runningId.current = queryId;
     try {
-      return await executeQuery(connectionId, sql, queryId);
+      return await send(queryId);
     } finally {
       runningId.current = null;
     }
@@ -51,14 +54,13 @@ export function useQueryRunner(connectionId: string) {
     mutationFn: async (request: Request): Promise<Outcome> => {
       stopped.current = false;
       if (request.kind === "plan") {
-        const queryId = crypto.randomUUID();
-        runningId.current = queryId;
-        try {
-          const plan = await explainQuery(connectionId, request.sql, request.analyze, queryId);
-          return { kind: "plan", plan };
-        } finally {
-          runningId.current = null;
-        }
+        const { sql, analyze } = request;
+        const plan = await cancellable((id) => explainQuery(connectionId, sql, analyze, id));
+        return { kind: "plan", plan };
+      }
+      if (request.kind === "trial") {
+        const trial = await cancellable((id) => tryChange(connectionId, request.sql, id));
+        return { kind: "trial", trial };
       }
 
       // One at a time on the reader's session, as a script would run: a
@@ -70,7 +72,7 @@ export function useQueryRunner(connectionId: string) {
           break;
         }
         try {
-          ran.results.push(await execute(sql));
+          ran.results.push(await cancellable((id) => executeQuery(connectionId, sql, id)));
         } catch (error) {
           ran.error = error;
           break;

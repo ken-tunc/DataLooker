@@ -34,6 +34,9 @@ A PostgreSQL and BigQuery client for macOS, built with Tauri 2, Rust and React 1
   Notes on tables tell them what a schema does not say; an agent can suggest one, and you
   decide whether it is kept.
   Anything that writes is handed to you to run.
+- **Trying a change** — run a PostgreSQL `INSERT`, `UPDATE` or `DELETE` of yours or an
+  agent's and roll it back, to see each row before and after and what its triggers and
+  foreign keys would touch.
 
 ## Keyboard
 

@@ -64,7 +64,7 @@ pub async fn execute(
     })
 }
 
-fn described(columns: &[PgColumn]) -> Vec<QueryColumn> {
+pub(super) fn described(columns: &[PgColumn]) -> Vec<QueryColumn> {
     columns
         .iter()
         .map(|column| QueryColumn {

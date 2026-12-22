@@ -165,6 +165,12 @@ A statement an agent may not run is handed to the reader instead: it opens in a 
 runs, if at all, on the reader's session by the reader's hand, so read-only holds without
 the reader copying between the agent and the editor.
 
+The reader can try such a statement first (`drivers/postgres/trial.rs`): it is carried out
+on their session and rolled back, rather than its rows being worked out from a `SELECT`,
+because only the statement itself fires its triggers, cascades and constraints. That takes
+real locks and spends sequence numbers, so it has a deadline the server enforces, the
+dialog says so every time, and no agent may ask for one.
+
 The reader shares the cells they selected, one selection at a time and in memory only, and
 an agent is told nothing else of what is on their screen. A connection closed to agents
 stays closed here too: the reader is refused with the reason, since a selection made by

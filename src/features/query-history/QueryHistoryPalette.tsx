@@ -45,7 +45,7 @@ export function QueryHistoryPalette({ connectionId, onOpenQuery, onClose }: Prop
           <span className="truncate font-mono">{oneLine(entry.sql)}</span>
           {/* Whose run this was, said only where it was not the reader's: the
               log is mostly theirs, and a mark on every line marks nothing. */}
-          {entry.source !== "reader" && (
+          {(entry.source === "agent" || entry.source === "handoff") && (
             <span className="badge badge-soft badge-secondary badge-xs shrink-0">agent</span>
           )}
           <span className="grow" />
@@ -56,6 +56,7 @@ export function QueryHistoryPalette({ connectionId, onOpenQuery, onClose }: Prop
               <span className="text-error">failed</span>
             ) : (
               <span className="text-faint">
+                {entry.source === "trial" && "tried, rolled back · "}
                 {entry.row_count} {entry.row_count === 1 ? "row" : "rows"}
               </span>
             )}
