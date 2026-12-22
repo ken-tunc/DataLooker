@@ -5,7 +5,7 @@ use tauri::State;
 use crate::app::App;
 use crate::commands::{ConnectionArgs, RoutineArgs, SchemaArgs, TableArgs};
 use crate::drivers::session::Whose;
-use crate::drivers::{Column, Index, SchemaDiagram, SchemaTree, TableDefinition};
+use crate::drivers::{Column, Index, SchemaDiagram, SchemaTree, TableDefinition, TableKeys};
 use crate::error::AppError;
 
 #[tauri::command]
@@ -44,6 +44,12 @@ pub async fn table_indexes(
     app: State<'_, Arc<App>>,
 ) -> Result<Vec<Index>, AppError> {
     app.table_indexes(&args.connection_id, &args.schema, &args.table)
+        .await
+}
+
+#[tauri::command]
+pub async fn table_keys(args: TableArgs, app: State<'_, Arc<App>>) -> Result<TableKeys, AppError> {
+    app.table_keys(&args.connection_id, &args.schema, &args.table)
         .await
 }
 

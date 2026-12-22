@@ -1,6 +1,6 @@
 use crate::app::App;
 use crate::drivers::session::Whose;
-use crate::drivers::{Column, Index, SchemaDiagram, SchemaTree, TableDefinition};
+use crate::drivers::{Column, Index, SchemaDiagram, SchemaTree, TableDefinition, TableKeys};
 use crate::error::AppError;
 
 impl App {
@@ -55,6 +55,15 @@ impl App {
             .await?
             .indexes(schema, table)
             .await
+    }
+
+    pub async fn table_keys(
+        &self,
+        connection_id: &str,
+        schema: &str,
+        table: &str,
+    ) -> Result<TableKeys, AppError> {
+        self.session(connection_id).await?.keys(schema, table).await
     }
 
     pub async fn table_definition(

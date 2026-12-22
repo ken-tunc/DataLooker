@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use sqlx::{PgConnection, Row};
 
+use crate::drivers::postgres::keys;
 use crate::drivers::{DiagramColumn, DiagramTable, ForeignKey, SchemaDiagram};
 
 /// The schema's tables, and any table of another schema that a foreign key
@@ -46,42 +47,6 @@ const TABLES: &str = "
      ORDER BY n.nspname, c.relname, a.attnum
 ";
 
-/// A key on a partitioned table is written again for each partition, with
-/// `conparentid` naming the one the reader made.
-///
-/// At most one row can hold a given reference when a unique index covers no
-/// column but the key's. A partial index says so only of some rows, and an
-/// expression, which `indkey` holds as 0, is not a column.
-const FOREIGN_KEYS: &str = "
-    SELECT k.conname AS name,
-           fn.nspname AS from_schema,
-           f.relname AS from_table,
-           ARRAY(SELECT a.attname::text
-                   FROM unnest(k.conkey) WITH ORDINALITY AS u (attnum, at)
-                   JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.attnum
-                  ORDER BY u.at) AS from_columns,
-           tn.nspname AS to_schema,
-           t.relname AS to_table,
-           ARRAY(SELECT a.attname::text
-                   FROM unnest(k.confkey) WITH ORDINALITY AS u (attnum, at)
-                   JOIN pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = u.attnum
-                  ORDER BY u.at) AS to_columns,
-           EXISTS (SELECT 1 FROM pg_attribute a
-                    WHERE a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey)
-                      AND NOT a.attnotnull) AS optional,
-           EXISTS (SELECT 1 FROM pg_index i
-                    WHERE i.indrelid = k.conrelid AND i.indisunique AND i.indisvalid
-                      AND i.indpred IS NULL
-                      AND (i.indkey::int2[])[0:i.indnkeyatts - 1] <@ k.conkey) AS one_to_one
-      FROM pg_constraint k
-      JOIN pg_class f ON f.oid = k.conrelid
-      JOIN pg_namespace fn ON fn.oid = f.relnamespace
-      JOIN pg_class t ON t.oid = k.confrelid
-      JOIN pg_namespace tn ON tn.oid = t.relnamespace
-     WHERE k.contype = 'f' AND k.conparentid = 0 AND $1 IN (fn.nspname, tn.nspname)
-     ORDER BY fn.nspname, f.relname, k.conname
-";
-
 pub async fn read(conn: &mut PgConnection, schema: &str) -> Result<SchemaDiagram, sqlx::Error> {
     let mut tables: Vec<DiagramTable> = Vec::new();
     for row in &sqlx::query(TABLES)
@@ -118,25 +83,7 @@ pub async fn read(conn: &mut PgConnection, schema: &str) -> Result<SchemaDiagram
             });
     }
 
-    let foreign_keys = sqlx::query(FOREIGN_KEYS)
-        .bind(schema)
-        .fetch_all(conn)
-        .await?
-        .iter()
-        .map(|row| {
-            Ok(ForeignKey {
-                name: row.try_get("name")?,
-                from_schema: row.try_get("from_schema")?,
-                from_table: row.try_get("from_table")?,
-                from_columns: row.try_get("from_columns")?,
-                to_schema: row.try_get("to_schema")?,
-                to_table: row.try_get("to_table")?,
-                to_columns: row.try_get("to_columns")?,
-                optional: row.try_get("optional")?,
-                one_to_one: row.try_get("one_to_one")?,
-            })
-        })
-        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    let foreign_keys = keys::of_schema(conn, schema).await?;
 
     Ok(SchemaDiagram {
         foreign_keys: joined(&tables, foreign_keys),

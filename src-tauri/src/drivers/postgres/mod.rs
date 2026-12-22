@@ -2,6 +2,7 @@ mod ddl;
 mod diagram;
 mod edit;
 mod explain;
+mod keys;
 mod preview;
 mod query;
 mod risks;
@@ -23,7 +24,7 @@ pub use crate::drivers::postgres::explain::statement as explain_statement;
 pub use crate::drivers::postgres::risks::risks;
 use crate::drivers::{
     Column, DriverError, Index, Preview, QueryPlan, QueryResult, SchemaDiagram, SchemaTree,
-    TableDefinition, TablePage, TableShape, TransactionState,
+    TableDefinition, TableKeys, TablePage, TableShape, TransactionState,
 };
 use crate::error::AppError;
 
@@ -200,6 +201,11 @@ impl PostgresSession {
 
     pub async fn schema_diagram(&self, schema: &str) -> Result<SchemaDiagram, AppError> {
         self.on_catalog(async |conn| Ok(diagram::read(conn, schema).await?))
+            .await
+    }
+
+    pub async fn keys(&self, schema: &str, table: &str) -> Result<TableKeys, AppError> {
+        self.on_catalog(async |conn| Ok(keys::of_table(conn, schema, table).await?))
             .await
     }
 
