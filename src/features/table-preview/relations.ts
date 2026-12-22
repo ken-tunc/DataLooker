@@ -20,8 +20,9 @@ export function gridRelations(
     theirs: string[],
     schema: string,
     table: string,
+    temporal: boolean,
   ): Lead[] {
-    const filter = matching(row, columns, mine, theirs);
+    const filter = matching(row, columns, mine, theirs, temporal);
     if (filter === null) return [];
     return [
       {
@@ -49,13 +50,20 @@ export function gridRelations(
         keys.foreign_keys
           .filter((key) => key.from_columns.includes(column))
           .flatMap((key) =>
-            lead(row, key.from_columns, key.to_columns, key.to_schema, key.to_table),
+            lead(row, key.from_columns, key.to_columns, key.to_schema, key.to_table, key.temporal),
           ),
       ),
     referencing: (row) =>
       distinct(
         keys.referenced_by.flatMap((key) =>
-          lead(row, key.to_columns, key.from_columns, key.from_schema, key.from_table),
+          lead(
+            row,
+            key.to_columns,
+            key.from_columns,
+            key.from_schema,
+            key.from_table,
+            key.temporal,
+          ),
         ),
       ),
   };
@@ -82,13 +90,15 @@ function distinct(leads: Lead[]): Related[] {
 /**
  * A WHERE expression for the rows whose `theirs` hold what the row's `mine`
  * do. Null when one of them is NULL or not there: such a row names nothing,
- * and nothing can name it.
+ * and nothing can name it. The last column of a temporal key is a range, which
+ * leads to every row whose own range shares some of it.
  */
 function matching(
   row: readonly unknown[],
   columns: readonly QueryColumn[],
   mine: string[],
   theirs: string[],
+  temporal: boolean,
 ): string | null {
   const conditions: string[] = [];
   for (const [index, name] of mine.entries()) {
@@ -96,18 +106,27 @@ function matching(
     const value = row[at];
     const other = theirs[index];
     if (value === null || value === undefined || other === undefined) return null;
-    conditions.push(`${identifier(other)} = ${comparable(value, columns[at]?.type_name ?? "")}`);
+    const operator = temporal && index === mine.length - 1 ? "&&" : "=";
+    conditions.push(
+      `${identifier(other)} ${operator} ${comparable(value, columns[at]?.type_name ?? "")}`,
+    );
   }
   return conditions.join(" AND ");
 }
 
 /**
- * A bare `0.1` is a `numeric`, which a `real` column's 0.1 does not equal. In
- * quotes it is read as whatever type the column is. That fails for a number the
- * column's type cannot hold, and an `integer` can reference a `numeric`, so an
- * exact number sent as a string is written bare. The padding of a `char(n)`
- * means nothing to another, but a `varchar` at the other end would be compared
- * with it.
+ * The types whose values another type at the other end may misread or refuse,
+ * by the names sqlx and `format_type` give them, which PostgreSQL reads as well.
+ */
+const PAIRED = /^(float4|float8|numeric|date|time|timestamp|timestamptz|inet|cidr)$/i;
+
+/**
+ * A quoted value is read as whatever type the column it is compared with is,
+ * and the two ends of a key may differ: a `date` would drop the time of the
+ * `timestamp` it references, and an `integer` fail on a fraction. So it is cast
+ * to the type it came from. A whole number needs neither, and is written bare
+ * so that an index on the column still serves. The padding of a `char(n)` means
+ * nothing to another, but a `varchar` at the other end would be compared with it.
  */
 function comparable(value: unknown, typeName: string): string {
   const exact = /^(int8|numeric)$/i.test(typeName);
@@ -116,7 +135,9 @@ function comparable(value: unknown, typeName: string): string {
   if (typeName === "CHAR" && typeof value === "string") {
     return literal(value.replace(/ +$/, ""), typeName);
   }
-  if (typeof value === "number" && !Number.isInteger(value)) return `'${value}'`;
+  if (PAIRED.test(typeName) && !Number.isInteger(value)) {
+    return `${literal(String(value), typeName)}::${typeName.toLowerCase()}`;
+  }
   return literal(value, typeName);
 }
 
@@ -138,6 +159,7 @@ if (import.meta.vitest) {
     to_columns: to[1],
     optional: false,
     one_to_one: false,
+    temporal: false,
   });
   const columns = [column("id"), column("customer"), column("region", "TEXT")];
   const customer = key(["orders", ["customer"]], ["customers", ["id"]]);
@@ -231,7 +253,7 @@ if (import.meta.vitest) {
       }
       expect(
         opened({ referenced_by: [line] }, (r) => r.referencing(["NaN"]), [column("id", "NUMERIC")]),
-      ).toEqual([`lines WHERE "order" = 'NaN'`]);
+      ).toEqual([`lines WHERE "order" = 'NaN'::numeric`]);
     });
 
     it("drops the padding of a char(n), which a varchar at the other end does not have", () => {
@@ -243,13 +265,48 @@ if (import.meta.vitest) {
       ).toEqual([`countries WHERE "code" = ' ab'`]);
     });
 
+    it("reads a value as the type it came from, which the other end's may not be", () => {
+      const end = key(["lines", ["ref"]], ["orders", ["id"]]);
+      for (const [type, value, written] of [
+        ["FLOAT8", 1.5, "'1.5'::float8"],
+        ["FLOAT8", 2, "2"],
+        ["TIMESTAMP", "2025-01-01 10:00:00.0", "'2025-01-01 10:00:00.0'::timestamp"],
+        ["inet", "10.0.0.1/8", "'10.0.0.1/8'::inet"],
+        ["UUID", "a0", "'a0'"],
+      ] as const) {
+        expect(
+          opened({ referenced_by: [end] }, (r) => r.referencing([value]), [column("id", type)]),
+        ).toEqual([`lines WHERE "ref" = ${written}`]);
+      }
+    });
+
+    it("leads by a period to the rows it overlaps, in both directions", () => {
+      const booked = {
+        ...key(["bookings", ["room", "during"]], ["rooms", ["id", "valid"]]),
+        temporal: true,
+      };
+      const during = "[2025-03-01,2025-03-05)";
+      expect(
+        opened({ foreign_keys: [booked] }, (r) => r.referenced([1, during], "room"), [
+          column("room"),
+          column("during", "daterange"),
+        ]),
+      ).toEqual([`rooms WHERE "id" = 1 AND "valid" && '${during}'`]);
+      expect(
+        opened({ referenced_by: [booked] }, (r) => r.referencing([1, during]), [
+          column("id"),
+          column("valid", "daterange"),
+        ]),
+      ).toEqual([`bookings WHERE "room" = 1 AND "during" && '${during}'`]);
+    });
+
     it("quotes a fraction, which bare would be another type than the column's", () => {
       const rate = key(["orders", ["rate"]], ["rates", ["rate"]]);
       expect(
         opened({ foreign_keys: [rate] }, (r) => r.referenced([0.1], "rate"), [
           column("rate", "FLOAT4"),
         ]),
-      ).toEqual([`rates WHERE "rate" = '0.1'`]);
+      ).toEqual([`rates WHERE "rate" = '0.1'::float4`]);
     });
 
     it("says what each column names", () => {

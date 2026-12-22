@@ -12,4 +12,10 @@ optional: boolean,
 /**
  * No two rows name the same one, since the key's columns are unique.
  */
-one_to_one: boolean, };
+one_to_one: boolean, 
+/**
+ * The last column of each end is a range, declared with `PERIOD`: the rows
+ * named are those whose ranges cover the reference's between them, not
+ * one that equals it.
+ */
+temporal: boolean, };

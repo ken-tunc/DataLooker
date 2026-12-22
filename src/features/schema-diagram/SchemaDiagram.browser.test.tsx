@@ -52,6 +52,7 @@ const diagram: SchemaDiagram = {
       to_columns: ["id"],
       optional: false,
       one_to_one: false,
+      temporal: false,
     },
   ],
 };

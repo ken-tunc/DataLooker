@@ -12,6 +12,9 @@ use crate::drivers::{ForeignKey, TableKeys};
 /// column but the key's. A partial index says so only of some rows, and an
 /// expression, which `indkey` holds as 0, is not a column. `indkey` lists the
 /// columns an index only `INCLUDE`s after those it is on.
+///
+/// `conperiod` is new in PostgreSQL 18, and an older server refuses a statement
+/// that names it, so it is looked up in the row's JSON.
 macro_rules! foreign_keys_where {
     ($condition:literal) => {
         concat!(
@@ -35,7 +38,8 @@ macro_rules! foreign_keys_where {
            EXISTS (SELECT 1 FROM pg_index i
                     WHERE i.indrelid = k.conrelid AND i.indisunique AND i.indisvalid
                       AND i.indpred IS NULL
-                      AND (i.indkey::int2[])[0:i.indnkeyatts - 1] <@ k.conkey) AS one_to_one
+                      AND (i.indkey::int2[])[0:i.indnkeyatts - 1] <@ k.conkey) AS one_to_one,
+           coalesce((to_jsonb(k) ->> 'conperiod')::bool, false) AS temporal
       FROM pg_constraint k
       JOIN pg_class f ON f.oid = k.conrelid
       JOIN pg_namespace fn ON fn.oid = f.relnamespace
@@ -113,6 +117,7 @@ fn foreign_key(row: &PgRow) -> Result<ForeignKey, sqlx::Error> {
         to_columns: row.try_get("to_columns")?,
         optional: row.try_get("optional")?,
         one_to_one: row.try_get("one_to_one")?,
+        temporal: row.try_get("temporal")?,
     })
 }
 
@@ -219,5 +224,37 @@ mod live {
                 "visits_2025(pa,qb) -> people_1(a,b)"
             ]
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_key_with_a_period_is_told_from_one_without() {
+        let Some(session) = session_or_skip().await else {
+            return;
+        };
+        for statement in [
+            "DROP SCHEMA IF EXISTS period_test CASCADE",
+            "CREATE SCHEMA period_test",
+            // Ranges throughout: an `int` here would need `btree_gist`.
+            "CREATE TABLE period_test.rooms (id int4range UNIQUE, valid daterange, \
+                 PRIMARY KEY (id, valid WITHOUT OVERLAPS))",
+            "CREATE TABLE period_test.bookings (room int4range, during daterange, \
+                 CONSTRAINT a_booked FOREIGN KEY (room, PERIOD during) \
+                     REFERENCES period_test.rooms (id, PERIOD valid), \
+                 CONSTRAINT b_room FOREIGN KEY (room) REFERENCES period_test.rooms (id))",
+        ] {
+            run(&session, statement).await.unwrap();
+        }
+
+        let keys = session.keys("period_test", "bookings").await.unwrap();
+        run(&session, "DROP SCHEMA period_test CASCADE")
+            .await
+            .unwrap();
+
+        let temporal: Vec<(&str, bool)> = keys
+            .foreign_keys
+            .iter()
+            .map(|key| (key.name.as_str(), key.temporal))
+            .collect();
+        assert_eq!(temporal, [("a_booked", true), ("b_room", false)]);
     }
 }
