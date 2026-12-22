@@ -20,7 +20,7 @@ use crate::lsp::framing;
 pub const BINARY: &str = "datalooker-bigquery-analyzer";
 
 /// Any other version is a helper left behind by another build of the app.
-const VERSION: &str = "0.2.0";
+const VERSION: &str = "0.2.1";
 
 /// Where the fetched helper of this version is. The version is in the name so
 /// that one fetched for another build of the app is not found, and the reader

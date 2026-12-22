@@ -17,8 +17,8 @@ use crate::error::AppError;
 
 /// Published by `.github/workflows/analyzer.yml`; the hash is copied from the
 /// Release.
-const RELEASE: &str = "https://github.com/ken-tunc/DataLooker/releases/download/analyzer-v0.2.0/datalooker-bigquery-analyzer-darwin-arm64.gz";
-const SHA256: &str = "4542a8600b7b45bf34b7daf239ec08890081e80f5f5b97299facd05f4653ef48";
+const RELEASE: &str = "https://github.com/ken-tunc/DataLooker/releases/download/analyzer-v0.2.1/datalooker-bigquery-analyzer-darwin-arm64.gz";
+const SHA256: &str = "ae02481d479e383fdfaffaaf1d01646a3e3caf9ebb4be2af07bb18a23b7b53a8";
 
 /// Tens of megabytes.
 const FETCHING: Duration = Duration::from_secs(300);
