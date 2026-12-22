@@ -40,8 +40,8 @@ use crate::db::tabs::SavedTabs;
 use crate::db::template::QueryTemplate;
 use crate::drivers::bigquery::Estimate;
 use crate::drivers::{
-    Column, Index, QueryPlan, QueryResult, Risk, SchemaTree, TableDefinition, TablePage,
-    TableShape, TransactionState,
+    Column, Index, QueryPlan, QueryResult, Risk, SchemaDiagram, SchemaTree, TableDefinition,
+    TablePage, TableShape, TransactionState,
 };
 use crate::error::AppError;
 use crate::lsp::{LanguageServerState, LspExit, LspMessage};
@@ -134,6 +134,7 @@ commands! {
     template::save_template(SaveTemplateInput) -> String;
     template::delete_template(TemplateArgs) -> ();
     schema::schema_tree(ConnectionArgs) -> SchemaTree;
+    schema::schema_diagram(SchemaArgs) -> SchemaDiagram;
     schema::table_columns(TableArgs) -> Vec<Column>;
     schema::table_indexes(TableArgs) -> Vec<Index>;
     schema::table_definition(TableArgs) -> TableDefinition;
@@ -174,6 +175,14 @@ pub struct TemplateArgs {
 #[ts(export, export_to = "../../src/bindings/")]
 pub struct ReorderConnectionsArgs {
     pub connection_ids: Vec<String>,
+}
+
+/// A command that is about one schema of a connection.
+#[derive(Debug, Deserialize, TS)]
+#[ts(export, export_to = "../../src/bindings/")]
+pub struct SchemaArgs {
+    pub connection_id: String,
+    pub schema: String,
 }
 
 /// A command that is about one table of a connection.

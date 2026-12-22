@@ -39,7 +39,8 @@ export type Tab =
       name: string;
       /** Which of PostgreSQL's overloads of the name, as the tree lists it. */
       arguments: string;
-    };
+    }
+  | { kind: "diagram"; id: string; title: string; schema: string };
 
 export type TabsState = { tabs: Tab[]; activeId: string };
 
@@ -118,12 +119,14 @@ const sameTable = (tab: Tab, saved: SavedTab) =>
 /**
  * What is kept across a restart. A statement an agent handed over and nobody
  * took up is left out: it was handed over to be run now, not kept. So is a
- * routine's definition, which holds nothing of the reader's and is one click
- * away in the tree.
+ * routine's definition or a schema's diagram, which holds nothing of the
+ * reader's and is one click away in the tree.
  */
 export function toSaved(state: TabsState | undefined): SavedTabs {
-  const kept = (state?.tabs ?? []).flatMap((tab): Exclude<Tab, { kind: "routine" }>[] =>
-    tab.kind === "routine" || (tab.kind === "sql" && tab.fromAgent) ? [] : [tab],
+  const kept = (state?.tabs ?? []).flatMap((tab): Exclude<Tab, { kind: "routine" | "diagram" }>[] =>
+    tab.kind === "routine" || tab.kind === "diagram" || (tab.kind === "sql" && tab.fromAgent)
+      ? []
+      : [tab],
   );
   return {
     tabs: kept.map((tab): SavedTab =>
@@ -188,6 +191,18 @@ export function openRoutineTab(
     name,
     arguments: args,
   });
+}
+
+/** A schema's diagram opens once, as a table does. */
+export function openDiagramTab(
+  state: TabsState | undefined,
+  id: string,
+  schema: string,
+): TabsState {
+  const open = state?.tabs.find((tab) => tab.kind === "diagram" && tab.schema === schema);
+  if (state && open) return { ...state, activeId: open.id };
+
+  return opened(state, { kind: "diagram", id, title: `${schema} diagram`, schema });
 }
 
 /** Closing the active tab moves to its right neighbour, else its left. */
@@ -293,6 +308,24 @@ if (import.meta.vitest) {
         "public.add(a text)",
       ]);
       expect(other.activeId).toBe("r3");
+    });
+  });
+
+  describe("openDiagramTab", () => {
+    it("opens a schema's diagram once, and another schema's beside it", () => {
+      const first = openDiagramTab(openSqlTab(undefined, "a"), "d1", "shop");
+      expect(first.tabs[1]).toEqual({
+        kind: "diagram",
+        id: "d1",
+        title: "shop diagram",
+        schema: "shop",
+      });
+
+      const again = openDiagramTab(activateTab(first, "a"), "d2", "shop");
+      expect(ids(again)).toEqual(["a", "d1"]);
+      expect(again.activeId).toBe("d1");
+
+      expect(ids(openDiagramTab(first, "d3", "analytics"))).toEqual(["a", "d1", "d3"]);
     });
   });
 
@@ -451,14 +484,15 @@ if (import.meta.vitest) {
   });
 
   describe("toSaved", () => {
-    it("leaves a routine's definition out of what is kept", () => {
-      const state = openRoutineTab(
+    it("leaves a routine's definition and a diagram out of what is kept", () => {
+      const routine = openRoutineTab(
         openSqlTab(undefined, "a", "SELECT 1"),
         "r",
         "public",
         "add",
         "",
       );
+      const state = openDiagramTab(routine, "d", "public");
       expect(toSaved(state)).toEqual({
         tabs: [{ kind: "sql", title: "Query 1", sql: "SELECT 1" }],
         active: 0,

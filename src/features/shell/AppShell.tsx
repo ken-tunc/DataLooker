@@ -127,6 +127,7 @@ export function AppShell() {
             connectionId={selectedId}
             onOpenTable={(schema, table) => tabs.openTable(selectedId, schema, table)}
             onOpenRoutine={(schema, name, args) => tabs.openRoutine(selectedId, schema, name, args)}
+            onOpenDiagram={(schema) => tabs.openDiagram(selectedId, schema)}
           />
         </section>
       )}

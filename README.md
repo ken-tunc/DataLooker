@@ -51,6 +51,10 @@ PostgreSQL and BigQuery.
   its name. Everything is filterable by name, and day-named tables such as
   `events_20250101` are folded into one row. Opening a routine shows the statement that
   would make it, which can be copied into a query tab to edit.
+- **Diagrams** — a PostgreSQL schema's tables drawn with the foreign keys that join them,
+  those of other schemas they reach included, from the button beside the schema in the
+  tree. It can be narrowed to the key columns or to the tables that are joined, copied as
+  Mermaid and saved as SVG; a table's name opens the table.
 - **Tables** — rows with filter, sort and paging; the filter completes the table's columns
   and SQL keywords. A PostgreSQL table also shows the
   `CREATE` statement with its comments, indexes and triggers, and one with a primary key

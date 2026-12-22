@@ -1,7 +1,8 @@
-import { Maximize, ZoomIn, ZoomOut } from "lucide-react";
-import { type KeyboardEvent, type PointerEvent, useEffect, useId, useState } from "react";
+import { type KeyboardEvent, useId, useState } from "react";
+import { ZoomButtons } from "../../components/ZoomButtons";
+import { reveal, usePanZoom } from "../../lib/panZoom";
 import { decimal, HEAVY, integer, percent, shareOf } from "./format";
-import { BOX, fit, layout, reveal, type Spot, type View, zoomAt } from "./layout";
+import { BOX, fit, layout, type Spot } from "./layout";
 import type { PlanNode } from "./plan";
 
 type Props = {
@@ -20,32 +21,10 @@ type Props = {
 /** How wide the line carrying the most rows is; the rest shrink by the root of their share. */
 const WIDEST = 6;
 
-type Size = { width: number; height: number };
-
 export function PlanGraph({ root, nodes, whole, selected, onSelect, onKeyDown, surface }: Props) {
   const graph = layout(root);
   const nodeId = useId();
-  // Held in state, not a ref: it is observed from the moment it is attached.
-  const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
-  const [measured, setMeasured] = useState<Size | null>(null);
-  // Null until the reader moves it: until then it is fitted to the viewport.
-  const [moved, setMoved] = useState<View | null>(null);
-  const view = moved ?? (measured ? fit(graph, measured) : null);
-
-  useEffect(() => {
-    if (!viewport) return;
-    const observer = new ResizeObserver(() => {
-      const { clientWidth: width, clientHeight: height } = viewport;
-      // A hidden tab is measured as nothing, which is no size to fit or reveal in,
-      // and coming back to the size it had is no change.
-      if (width === 0 || height === 0) return;
-      setMeasured((was) =>
-        was?.width === width && was.height === height ? was : { width, height },
-      );
-    });
-    observer.observe(viewport);
-    return () => observer.disconnect();
-  }, [viewport]);
+  const { setViewport, measured, view, setMoved, drag, zoomBy } = usePanZoom(graph, fit);
 
   // The keys move the selection, not the view, so a node picked off screen is
   // brought on, and kept on when the viewport narrows, as it does when the
@@ -54,57 +33,14 @@ export function PlanGraph({ root, nodes, whole, selected, onSelect, onKeyDown, s
   // held as it is the moment a node is picked.
   const [seen, setSeen] = useState({ selected, measured });
   const spot = selected === null ? undefined : graph.spots[selected];
+  const box = spot && { x: spot.x, y: spot.y, width: BOX.width, height: BOX.height };
   if (selected !== seen.selected || measured !== seen.measured) {
     setSeen({ selected, measured });
     if (view && measured && selected !== seen.selected) {
-      setMoved(spot ? reveal(view, spot, measured) : view);
-    } else if (view && measured && spot) {
-      setMoved(reveal(view, spot, measured));
+      setMoved(box ? reveal(view, box, measured) : view);
+    } else if (view && measured && box) {
+      setMoved(reveal(view, box, measured));
     }
-  }
-
-  // A pinch arrives as a wheel with Ctrl held, and a two-finger drag as a plain
-  // wheel. React listens to wheels passively, so it could not keep the page from
-  // scrolling or zooming as well. Several wheels can arrive before a render, so
-  // each builds on the last rather than on the view this render drew.
-  useEffect(() => {
-    if (!viewport || !measured) return;
-    const onWheel = (event: WheelEvent) => {
-      event.preventDefault();
-      const bounds = viewport.getBoundingClientRect();
-      const at = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
-      setMoved((current) => {
-        const from = current ?? fit(graph, measured);
-        return event.ctrlKey
-          ? zoomAt(from, Math.exp(-event.deltaY / 100), at)
-          : { ...from, x: from.x - event.deltaX, y: from.y - event.deltaY };
-      });
-    };
-    viewport.addEventListener("wheel", onWheel, { passive: false });
-    return () => viewport.removeEventListener("wheel", onWheel);
-  }, [viewport, measured, graph]);
-
-  function drag(event: PointerEvent<SVGRectElement>) {
-    if (!view) return;
-    const handle = event.currentTarget;
-    const start = { x: event.clientX, y: event.clientY };
-    const from = view;
-    handle.setPointerCapture(event.pointerId);
-    const onMove = (move: globalThis.PointerEvent) => {
-      setMoved({ ...from, x: from.x + move.clientX - start.x, y: from.y + move.clientY - start.y });
-    };
-    const ends = ["pointerup", "pointercancel", "lostpointercapture"] as const;
-    const onEnd = () => {
-      handle.removeEventListener("pointermove", onMove);
-      for (const end of ends) handle.removeEventListener(end, onEnd);
-    };
-    handle.addEventListener("pointermove", onMove);
-    for (const end of ends) handle.addEventListener(end, onEnd);
-  }
-
-  function zoomBy(factor: number) {
-    if (!measured || !view) return;
-    setMoved(zoomAt(view, factor, { x: measured.width / 2, y: measured.height / 2 }));
   }
 
   const busiest = Math.max(1, ...graph.edges.map(({ rows }) => rows));
@@ -176,32 +112,7 @@ export function PlanGraph({ root, nodes, whole, selected, onSelect, onKeyDown, s
           </g>
         </svg>
       )}
-      <div className="absolute top-2 right-2 join">
-        <button
-          type="button"
-          className="btn btn-xs btn-square join-item"
-          aria-label="Zoom in"
-          onClick={() => zoomBy(1.25)}
-        >
-          <ZoomIn size={14} />
-        </button>
-        <button
-          type="button"
-          className="btn btn-xs btn-square join-item"
-          aria-label="Zoom out"
-          onClick={() => zoomBy(0.8)}
-        >
-          <ZoomOut size={14} />
-        </button>
-        <button
-          type="button"
-          className="btn btn-xs btn-square join-item"
-          aria-label="Fit the plan"
-          onClick={() => setMoved(null)}
-        >
-          <Maximize size={14} />
-        </button>
-      </div>
+      <ZoomButtons onZoom={zoomBy} onFit={() => setMoved(null)} fitLabel="Fit the plan" />
     </div>
   );
 }

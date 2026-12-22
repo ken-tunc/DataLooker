@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { QueryTabPane } from "../query/QueryTabPane";
 import { RoutinePane } from "../routine/RoutinePane";
+import { SchemaDiagramPane } from "../schema-diagram/SchemaDiagramPane";
 import { TablePreviewPane } from "../table-preview/TablePreviewPane";
 import { DiscardChangesDialog } from "../tabs/DiscardChangesDialog";
 import type { Tab } from "../tabs/tabs";
@@ -67,6 +68,14 @@ export function Workspace({ connectionId, tabs, hidden, onFindTable }: Props) {
             hidden={hidden || tab.id !== state.activeId}
             // Named apart from the definition's own tab, which stays read-only.
             onEdit={(sql) => tabs.open(connectionId, sql, `Edit ${tab.title}`)}
+          />
+        ) : tab.kind === "diagram" ? (
+          <SchemaDiagramPane
+            key={tab.id}
+            connectionId={connectionId}
+            schema={tab.schema}
+            hidden={hidden || tab.id !== state.activeId}
+            onOpenTable={(schema, table) => tabs.openTable(connectionId, schema, table)}
           />
         ) : (
           <TablePreviewPane

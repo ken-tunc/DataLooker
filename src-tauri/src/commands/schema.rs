@@ -3,9 +3,9 @@ use std::sync::Arc;
 use tauri::State;
 
 use crate::app::App;
-use crate::commands::{ConnectionArgs, RoutineArgs, TableArgs};
+use crate::commands::{ConnectionArgs, RoutineArgs, SchemaArgs, TableArgs};
 use crate::drivers::session::Whose;
-use crate::drivers::{Column, Index, SchemaTree, TableDefinition};
+use crate::drivers::{Column, Index, SchemaDiagram, SchemaTree, TableDefinition};
 use crate::error::AppError;
 
 #[tauri::command]
@@ -14,6 +14,14 @@ pub async fn schema_tree(
     app: State<'_, Arc<App>>,
 ) -> Result<SchemaTree, AppError> {
     app.schema_tree(&args.connection_id, Whose::Reader).await
+}
+
+#[tauri::command]
+pub async fn schema_diagram(
+    args: SchemaArgs,
+    app: State<'_, Arc<App>>,
+) -> Result<SchemaDiagram, AppError> {
+    app.schema_diagram(&args.connection_id, &args.schema).await
 }
 
 #[tauri::command]
