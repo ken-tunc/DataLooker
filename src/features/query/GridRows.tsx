@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { QueryResult } from "../../bindings/QueryResult";
 import { useFixedRows } from "../../lib/fixedRows";
+import { holdsText } from "./arrange";
 import { formatCell } from "./cell";
 import { type CellPeekState, PEEK_DELAY_MS } from "./peek";
 import { type Cell, type GridSelection, holds, sameCell } from "./selection";
@@ -28,6 +29,7 @@ export function GridRows({
   selection,
   peek,
   editing,
+  find,
   onMenu,
 }: {
   rows: QueryResult["rows"];
@@ -37,6 +39,8 @@ export function GridRows({
   selection: GridSelection;
   peek: CellPeekState;
   editing?: GridEditing;
+  /** In lower case: a cell that holds it is marked. */
+  find: string;
   onMenu: (cell: Cell, x: number, y: number) => void;
 }) {
   // State, not a ref, for the same reason as the scroller.
@@ -84,6 +88,7 @@ export function GridRows({
                   selected={holds(selection.bounds, at)}
                   active={sameCell(selection.anchor, at)}
                   changed={pending !== undefined}
+                  found={holdsText(cell, find)}
                   onPress={(stretch) => selection.press(at, stretch)}
                   onDrag={() => selection.dragOver(at)}
                   onMenu={(x, y) => onMenu(at, x, y)}
@@ -108,6 +113,7 @@ function GridCell({
   selected,
   active,
   changed,
+  found,
   onPress,
   onDrag,
   onMenu,
@@ -124,6 +130,8 @@ function GridCell({
   /** The one cell the range started at. */
   active: boolean;
   changed: boolean;
+  /** It holds what the reader searches for. */
+  found: boolean;
   onPress: (stretch: boolean) => void;
   onDrag: () => void;
   onMenu: (x: number, y: number) => void;
@@ -188,6 +196,7 @@ function GridCell({
       role="gridcell"
       aria-selected={selected}
       data-active={active || undefined}
+      data-found={found || undefined}
       aria-describedby={describedBy}
       onPointerDown={(event) => event.button === 0 && onPress(event.shiftKey)}
       onContextMenu={(event) => {
@@ -204,7 +213,7 @@ function GridCell({
       onPointerLeave={leave}
       className={[
         "shrink-0 truncate px-3 py-1 select-none",
-        selected ? "bg-primary/20" : "",
+        selected ? "bg-primary/20" : found ? "bg-accent/20" : "",
         active ? "ring-primary ring-1" : "",
         changed ? "bg-warning/20" : "",
         value === null ? "text-faint italic" : "",

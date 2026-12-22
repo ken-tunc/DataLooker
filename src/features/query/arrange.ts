@@ -1,0 +1,270 @@
+import type { QueryResult } from "../../bindings/QueryResult";
+import { formatCell } from "./cell";
+
+/** A column by its place, because a statement may return two of one name. */
+export type ColumnSort = { column: number; descending: boolean };
+
+/**
+ * What a click on a column's header sorts by next. The third click undoes the
+ * sort, since the order a statement gave its rows may be one it asked for.
+ */
+export function nextSort(sort: ColumnSort | null, column: number): ColumnSort | null {
+  if (sort?.column !== column) return { column, descending: false };
+  return sort.descending ? null : { column, descending: true };
+}
+
+/**
+ * The places of `result`'s rows, sorted by the values as the driver sent them
+ * rather than as the grid shows them: a zone that sets its clocks back shows
+ * one hour twice. NULL comes last either way, since it is not what a sort is
+ * looking for.
+ */
+export function sortedOrder({ columns, rows }: QueryResult, sort: ColumnSort): number[] {
+  const compare = comparing(columns[sort.column]?.type_name ?? "");
+  const direction = sort.descending ? -1 : 1;
+  const [nulls, values]: [number[], number[]] = [[], []];
+  rows.forEach((row, at) => ((row[sort.column] ?? null) === null ? nulls : values).push(at));
+  const order = compare(values.map((at) => rows[at]?.[sort.column]));
+  // Places compared last keep equal rows as they came, in either direction.
+  const places = values.map((_, at) => at).sort((a, b) => direction * order(a, b) || a - b);
+  return [...places.map((at) => values[at] as number), ...nulls];
+}
+
+/** Whether a cell reads as holding `find`, which is in lower case. */
+export function holdsText(cell: unknown, find: string): boolean {
+  return find !== "" && formatCell(cell).toLowerCase().includes(find);
+}
+
+const NUMBERS = new Set([
+  "INT2",
+  "INT4",
+  "INT8",
+  "FLOAT4",
+  "FLOAT8",
+  "NUMERIC",
+  "INT64",
+  "FLOAT64",
+  "BIGNUMERIC",
+]);
+
+const TIMES = new Set(["DATE", "TIME", "TIMESTAMP", "TIMESTAMPTZ", "DATETIME"]);
+
+/** Reads each value once, not once per comparison, and compares them by place. */
+type Comparing = (values: unknown[]) => (a: number, b: number) => number;
+
+function comparing(typeName: string): Comparing {
+  if (NUMBERS.has(typeName)) return by(readNumber, compareNumbers);
+  if (TIMES.has(typeName)) return by(readTime, compareTimes);
+  return by(readOther, compareOthers);
+}
+
+function by<K>(read: (value: unknown) => K, compare: (a: K, b: K) => number): Comparing {
+  return (values) => {
+    const keys = values.map(read);
+    return (a, b) => compare(keys[a] as K, keys[b] as K);
+  };
+}
+
+type NumberKey = { near: number; digits: string };
+
+/** A number JSON would round crosses as text, so the text decides what a float cannot. */
+function readNumber(value: unknown): NumberKey {
+  const digits = formatCell(value);
+  // How Rust writes an infinite float.
+  const near = Number(digits.replace(/^(-?)inf$/, "$1Infinity"));
+  return { near, digits };
+}
+
+function compareNumbers(a: NumberKey, b: NumberKey): number {
+  // NaN above every number, as PostgreSQL sorts it.
+  if (Number.isNaN(a.near) || Number.isNaN(b.near)) {
+    return Number(Number.isNaN(a.near)) - Number(Number.isNaN(b.near));
+  }
+  if (a.near !== b.near) return a.near < b.near ? -1 : 1;
+  return a.digits === b.digits ? 0 : compareDigits(a.digits, b.digits);
+}
+
+const DECIMAL = /^(-?\d+)(?:\.(\d+))?$/;
+
+function compareDigits(a: string, b: string): number {
+  const [x, y] = [DECIMAL.exec(a), DECIMAL.exec(b)];
+  if (!x || !y) return 0;
+  const places = Math.max(x[2]?.length ?? 0, y[2]?.length ?? 0);
+  const whole = (parts: RegExpExecArray) =>
+    BigInt((parts[1] ?? "") + (parts[2] ?? "").padEnd(places, "0"));
+  const difference = whole(x) - whole(y);
+  return difference < 0n ? -1 : difference > 0n ? 1 : 0;
+}
+
+type TimeKey = { year: number; rest: string };
+
+/** A date, a time of day, or both, the hour unpadded and a year before 1 marked BC. */
+const TIME = /^(?:(\d+)-(\d{2}-\d{2}))?(?:[ T]?(\d{1,2})(:\d{2}:\d{2}(?:\.\d+)?))?.*?( BC)?$/;
+
+/** The year apart, since one past 9999 or before 1 does not sort as text. */
+function readTime(value: unknown): TimeKey {
+  const text = formatCell(value);
+  if (text === "infinity") return { year: Infinity, rest: "" };
+  if (text === "-infinity") return { year: -Infinity, rest: "" };
+  const [, year = "0", day = "", hour = "", clock = "", bc] = TIME.exec(text) ?? [];
+  return {
+    year: bc ? 1 - Number(year) : Number(year),
+    rest: `${day} ${hour.padStart(2, "0")}${clock}`,
+  };
+}
+
+function compareTimes(a: TimeKey, b: TimeKey): number {
+  if (a.year !== b.year) return a.year < b.year ? -1 : 1;
+  return a.rest === b.rest ? 0 : a.rest < b.rest ? -1 : 1;
+}
+
+/** Text in the order the reader's language gives it, not by code point. */
+const collator = new Intl.Collator();
+
+/** A number a document holds is compared as one, and comes before any text. */
+function readOther(value: unknown): number | string {
+  return typeof value === "number" ? value : formatCell(value);
+}
+
+function compareOthers(a: number | string, b: number | string): number {
+  if (typeof a === "number") return typeof b === "number" ? a - b : -1;
+  return typeof b === "number" ? 1 : collator.compare(a, b);
+}
+
+if (import.meta.vitest) {
+  const { describe, expect, it } = import.meta.vitest;
+
+  /** The values of one column, sorted. */
+  function sorted(type_name: string, values: unknown[], descending = false): unknown[] {
+    const result: QueryResult = {
+      columns: [{ name: "c", type_name, instant: false }],
+      rows: values.map((value) => [value]),
+      truncated: false,
+      elapsed_ms: 1,
+    };
+    return sortedOrder(result, { column: 0, descending }).map((at) => values[at]);
+  }
+
+  describe("nextSort", () => {
+    it("goes up, down, and back to the order the rows came in", () => {
+      const up = nextSort(null, 1);
+      expect(up).toEqual({ column: 1, descending: false });
+      const down = nextSort(up, 1);
+      expect(down).toEqual({ column: 1, descending: true });
+      expect(nextSort(down, 1)).toBeNull();
+      expect(nextSort(down, 0)).toEqual({ column: 0, descending: false });
+    });
+  });
+
+  describe("sortedOrder", () => {
+    it("sorts a number sent as text by its value, to the last digit", () => {
+      expect(sorted("NUMERIC", ["10", "9.5", "-2", "0.10", "0.1"])).toEqual([
+        "-2",
+        "0.10",
+        "0.1",
+        "9.5",
+        "10",
+      ]);
+      // Both are the same float.
+      expect(sorted("INT8", ["9007199254740993", "9007199254740992", 5])).toEqual([
+        5,
+        "9007199254740992",
+        "9007199254740993",
+      ]);
+      const [less, more] = ["-0.10000000000000000002", "-0.10000000000000000001"];
+      expect(sorted("BIGNUMERIC", [more, less])).toEqual([less, more]);
+    });
+
+    it("puts the infinities at the ends and NaN above them", () => {
+      expect(sorted("FLOAT8", ["NaN", "inf", 1, "-inf"])).toEqual(["-inf", 1, "inf", "NaN"]);
+      expect(sorted("NUMERIC", ["NaN", "Infinity", "1", "-Infinity"])).toEqual([
+        "-Infinity",
+        "1",
+        "Infinity",
+        "NaN",
+      ]);
+    });
+
+    it("leaves digits in a text column as text", () => {
+      expect(sorted("TEXT", ["10", "9"])).toEqual(["10", "9"]);
+    });
+
+    it("sorts text by letter rather than by case", () => {
+      expect(sorted("STRING", ["banana", "Cherry", "apple"])).toEqual([
+        "apple",
+        "banana",
+        "Cherry",
+      ]);
+    });
+
+    it("sorts a time by its hour, which comes unpadded", () => {
+      expect(sorted("TIME", ["10:00:00.0", "9:30:00.5", "9:30:00.25", "24:00:00"])).toEqual([
+        "9:30:00.25",
+        "9:30:00.5",
+        "10:00:00.0",
+        "24:00:00",
+      ]);
+      expect(
+        sorted("TIMESTAMPTZ", [
+          "2025-01-02 10:00:00.0 +00:00:00",
+          "2025-01-02 9:00:00.0 +00:00:00",
+        ]),
+      ).toEqual(["2025-01-02 9:00:00.0 +00:00:00", "2025-01-02 10:00:00.0 +00:00:00"]);
+      expect(sorted("DATETIME", ["2025-01-02T10:00:00", "2025-01-02T09:00:00.5"])).toEqual([
+        "2025-01-02T09:00:00.5",
+        "2025-01-02T10:00:00",
+      ]);
+    });
+
+    it("sorts years before 1 and past 9999, and the infinities around them", () => {
+      const inOrder = [
+        "-infinity",
+        "0044-03-15 BC",
+        "0002-01-01 BC",
+        "2025-01-02",
+        "10000-01-01",
+        "infinity",
+      ];
+      expect(sorted("DATE", [...inOrder].reverse())).toEqual(inOrder);
+    });
+
+    it("keeps NULL last and equal rows as they came, in both directions", () => {
+      const result: QueryResult = {
+        columns: [
+          { name: "n", type_name: "INT4", instant: false },
+          // The same name again: the place says which is meant.
+          { name: "n", type_name: "TEXT", instant: false },
+        ],
+        rows: [
+          [2, "a"],
+          [null, "b"],
+          [1, "c"],
+          [2, "d"],
+        ],
+        truncated: false,
+        elapsed_ms: 1,
+      };
+      expect(sortedOrder(result, { column: 0, descending: false })).toEqual([2, 0, 3, 1]);
+      expect(sortedOrder(result, { column: 0, descending: true })).toEqual([0, 3, 2, 1]);
+      expect(sortedOrder(result, { column: 1, descending: true })).toEqual([3, 2, 1, 0]);
+    });
+
+    it("sorts the numbers documents hold as numbers", () => {
+      expect(sorted("JSONB", ["b", 10, { a: 1 }, 9])).toEqual([9, 10, { a: 1 }, "b"]);
+    });
+  });
+
+  describe("holdsText", () => {
+    it("reads a cell as the grid writes it, whatever its case", () => {
+      expect(holdsText("Ada Lovelace", "love")).toBe(true);
+      expect(holdsText({ name: "Ada" }, '"name":"ada"')).toBe(true);
+      expect(holdsText(null, "null")).toBe(true);
+      expect(holdsText(1024, "02")).toBe(true);
+      expect(holdsText("Ada", "grace")).toBe(false);
+    });
+
+    it("finds nothing when nothing is looked for", () => {
+      expect(holdsText("Ada", "")).toBe(false);
+    });
+  });
+}
