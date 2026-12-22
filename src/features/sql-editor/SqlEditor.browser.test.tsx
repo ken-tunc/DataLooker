@@ -380,6 +380,7 @@ function bigquery(connectionId: string): ConnectionRecord[] {
       time_zone: null,
       production: false,
       open_to_agents: false,
+      agent_scan_limit: null,
       created_at: "2026-09-23 00:00:00",
     },
   ];
@@ -591,6 +592,7 @@ describe("SqlEditor asked to format", () => {
       time_zone: null,
       production: false,
       open_to_agents: false,
+      agent_scan_limit: null,
       created_at: "2026-09-23 00:00:00",
     };
     const made = await editor({ check_syntax: [], list_connections: [record] }, sql, connectionId);

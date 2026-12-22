@@ -1,5 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { agentAccess, setAgentAccess, sharedCells, stopSharing } from "../../lib/commands";
+import type { HiddenColumn } from "../../bindings/HiddenColumn";
+import {
+  agentAccess,
+  hiddenColumns,
+  hideColumn,
+  setAgentAccess,
+  sharedCells,
+  stopSharing,
+  unhideColumn,
+} from "../../lib/commands";
 import { agentKeys } from "./keys";
 
 export function useAgentAccess() {
@@ -17,6 +26,29 @@ export function useSetAgentAccess() {
       // Shutting the door takes back what was shared.
       return queryClient.invalidateQueries({ queryKey: agentKeys.shared() });
     },
+  });
+}
+
+export function useHiddenColumns(connectionId: string) {
+  return useQuery({
+    queryKey: agentKeys.hidden(connectionId),
+    queryFn: () => hiddenColumns(connectionId),
+    // Only this window changes it, and says so below.
+    staleTime: Infinity,
+  });
+}
+
+export function useSetHidden(connectionId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ column, hidden }: { column: HiddenColumn; hidden: boolean }) =>
+      hidden ? hideColumn(connectionId, column) : unhideColumn(connectionId, column),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: agentKeys.hidden(connectionId) }),
+        // Hiding a column takes back what was shared.
+        queryClient.invalidateQueries({ queryKey: agentKeys.shared() }),
+      ]),
   });
 }
 

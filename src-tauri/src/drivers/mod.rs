@@ -36,6 +36,22 @@ pub struct QueryResult {
     pub rows_affected: Option<u64>,
 }
 
+/// A statement an agent may run, once looked at.
+pub struct Reading {
+    pub sql: String,
+    /// `None` on PostgreSQL, which bills nothing by the byte.
+    pub scan: Option<Scan>,
+}
+
+/// What BigQuery expects a statement to read.
+#[derive(Clone, Copy, Debug)]
+pub struct Scan {
+    pub bytes: u64,
+    /// False when it may turn out to be more: BigQuery cannot tell beforehand
+    /// for a table it does not store itself.
+    pub at_most: bool,
+}
+
 /// Where the reader's session stands between statements. BigQuery keeps no
 /// session, so it is always `Idle` there.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]

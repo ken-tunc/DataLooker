@@ -22,6 +22,7 @@ const shop: ConnectionRecord = {
   time_zone: null,
   production: false,
   open_to_agents: true,
+  agent_scan_limit: null,
   created_at: "2026-09-20T00:00:00Z",
 };
 
@@ -62,6 +63,29 @@ describe("AgentAccess", () => {
     });
 
     await expect.element(screen.getByText(/^No connection is open to agents\./)).toBeVisible();
+  });
+
+  it("lists what an open connection hides, and shows it to agents again", async () => {
+    let hidden = [{ schema: "public", table: "users", column: "email" }];
+    const { ipc, screen } = await agents({
+      agent_access: open,
+      list_connections: [shop],
+      hidden_columns: () => hidden,
+      unhide_column: () => {
+        hidden = [];
+        return null;
+      },
+    });
+    const line = screen.getByText("public.users.email");
+    await expect.element(line).toBeVisible();
+
+    await screen.getByRole("button", { name: "Show public.users.email to agents" }).click();
+
+    await expect.element(line).not.toBeInTheDocument();
+    expect(ipc.sent("unhide_column")).toEqual({
+      connection_id: "id-1",
+      column: { schema: "public", table: "users", column: "email" },
+    });
   });
 
   it("names what is shared, and takes it back", async () => {

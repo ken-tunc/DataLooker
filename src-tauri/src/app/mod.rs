@@ -7,6 +7,7 @@ pub mod edit;
 mod estimate;
 pub mod handoffs;
 pub mod history;
+pub mod limits;
 pub mod lsp;
 pub mod notes;
 pub mod preview;
@@ -172,6 +173,7 @@ pub mod tests {
                 command_while_selected: false,
                 production: false,
                 open_to_agents: true,
+                agent_scan_limit: None,
                 time_zone: None,
             })
             .await

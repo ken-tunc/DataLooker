@@ -5,7 +5,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::app::App;
 use crate::db::connection::{self, ConnectionRecord};
-use crate::db::history::{HistoryEntry, Source};
+use crate::db::history::{HistoryEntry, Source, KEEP};
 use crate::drivers::session::Whose;
 use crate::drivers::{QueryPlan, QueryResult};
 use crate::error::AppError;
@@ -50,8 +50,25 @@ impl App {
         let cancel = CancellationToken::new();
         let started = Instant::now();
 
+        let reading = async {
+            let hidden = self.hidden_columns(connection_id).await?;
+            let reading = session.prepare_reading(sql, &hidden, &cancel).await?;
+            if let Some(scan) = reading.scan {
+                self.take_scan(connection_id, scan).await?;
+            }
+            let result = session
+                .execute_reading(&reading, &hidden, ROWS, &cancel)
+                .await?;
+            // The reader may have hidden a column while it ran.
+            if self.hidden_columns(connection_id).await? != hidden {
+                return Err(AppError::Conflict(
+                    "what the reader hides from agents changed while this ran; run it again".into(),
+                ));
+            }
+            Ok(result)
+        };
         let result = tokio::select! {
-            result = session.execute_reading(sql, ROWS, &cancel) => result,
+            result = reading => result,
             () = tokio::time::sleep(WAIT) => {
                 // What it left on the wire is why the session goes too.
                 cancel.cancel();
@@ -71,8 +88,8 @@ impl App {
         result
     }
 
-    /// Read-only as the reader's Explain is, and logged as the `EXPLAIN` that
-    /// ran.
+    /// Read-only as the reader's Explain is, and logged as an `EXPLAIN` of what
+    /// the agent wrote.
     pub async fn explain_agent_query(
         &self,
         connection_id: &str,
@@ -84,11 +101,12 @@ impl App {
         let started = Instant::now();
 
         let result = self
-            .within(
-                connection_id,
-                Whose::Agent,
-                session.explain(&statement, &CancellationToken::new()),
-            )
+            .within(connection_id, Whose::Agent, async {
+                let hidden = self.hidden_columns(connection_id).await?;
+                session
+                    .explain_reading(sql, analyze, &hidden, &CancellationToken::new())
+                    .await
+            })
             .await;
 
         self.record_run(
@@ -119,13 +137,20 @@ impl App {
         }
     }
 
+    /// Without the reader's own where a column is hidden: a statement, or what
+    /// its failure said, may have the column's values written in it.
     pub async fn agent_query_history(
         &self,
         connection_id: &str,
         limit: u32,
     ) -> Result<Vec<HistoryEntry>, AppError> {
         self.open_to_agents(connection_id).await?;
-        crate::db::history::list(&self.pool, connection_id, limit).await
+        let mut entries = crate::db::history::list(&self.pool, connection_id, KEEP).await?;
+        if !self.hidden_columns(connection_id).await?.is_empty() {
+            entries.retain(|entry| entry.source == Source::Agent);
+        }
+        entries.truncate(limit as usize);
+        Ok(entries)
     }
 }
 
@@ -194,6 +219,7 @@ mod tests {
             command_while_selected: false,
             production: false,
             open_to_agents,
+            agent_scan_limit: None,
             time_zone: None,
         };
         let id = app.save_connection(input(None, true)).await.unwrap();

@@ -64,6 +64,7 @@ mod tests {
                 command_while_selected: false,
                 production: false,
                 open_to_agents: false,
+                agent_scan_limit: None,
                 time_zone: None,
             },
         )

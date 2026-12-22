@@ -15,10 +15,18 @@ impl App {
         sql: &str,
     ) -> Result<Estimate, AppError> {
         self.within(connection_id, whose, async {
-            self.session_for(connection_id, whose)
-                .await?
-                .estimate(sql, &CancellationToken::new())
-                .await
+            let session = self.session_for(connection_id, whose).await?;
+            let cancel = CancellationToken::new();
+            if whose == Whose::Agent {
+                let hidden = self.hidden_columns(connection_id).await?;
+                if !hidden.is_empty() {
+                    // A filter on a hidden column that partitions its table
+                    // would be answered by how few bytes are left to scan.
+                    let reading = session.prepare_reading(sql, &hidden, &cancel).await?;
+                    return session.estimate(&reading.sql, &cancel).await;
+                }
+            }
+            session.estimate(sql, &cancel).await
         })
         .await
     }

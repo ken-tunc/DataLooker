@@ -67,6 +67,7 @@ mod tests {
                     time_zone: None,
                     production,
                     open_to_agents: false,
+                    agent_scan_limit: None,
                 })
                 .await
                 .unwrap();

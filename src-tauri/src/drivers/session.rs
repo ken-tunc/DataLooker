@@ -7,10 +7,11 @@ use sqlx::SqlitePool;
 use tokio_util::sync::CancellationToken;
 
 use crate::db::connection::{self, DriverConfig};
+use crate::db::limits::HiddenColumn;
 use crate::drivers::bigquery::{BigQuerySession, Estimate};
 use crate::drivers::postgres::{Edits, Plan, PostgresSession};
 use crate::drivers::{
-    Column, Index, Preview, QueryPlan, QueryResult, Risk, SchemaDiagram, SchemaTree,
+    Column, Index, Preview, QueryPlan, QueryResult, Reading, Risk, SchemaDiagram, SchemaTree,
     TableDefinition, TableKeys, TablePage, TableShape, TransactionState, Trial,
 };
 use crate::error::AppError;
@@ -61,26 +62,87 @@ impl Session {
         }
     }
 
-    /// For a caller that may only read. The database refuses, not this app:
-    /// PostgreSQL through a read-only transaction, BigQuery through a dry run
-    /// that says what the statement is.
-    pub async fn execute_reading(
+    /// What `execute_reading` is to run for `sql`. BigQuery is asked here what
+    /// the statement is and would scan; PostgreSQL is asked nothing until it
+    /// runs, since only the transaction it runs in can hold it.
+    pub async fn prepare_reading(
         &self,
         sql: &str,
+        hidden: &[HiddenColumn],
+        cancel: &CancellationToken,
+    ) -> Result<Reading, AppError> {
+        match self {
+            Session::Postgres(_) => Ok(Reading {
+                sql: sql.to_string(),
+                scan: None,
+            }),
+            Session::BigQuery(session) => session.prepare_reading(sql, hidden, cancel).await,
+        }
+    }
+
+    /// For a caller that may only read, and is not given the `hidden` columns.
+    /// The database refuses a write, not this app: PostgreSQL through a
+    /// read-only transaction, BigQuery through the dry run in
+    /// `prepare_reading` that says what the statement is.
+    pub async fn execute_reading(
+        &self,
+        reading: &Reading,
+        hidden: &[HiddenColumn],
         row_limit: usize,
         cancel: &CancellationToken,
     ) -> Result<QueryResult, AppError> {
         match self {
-            Session::Postgres(session) => session.execute_reading(sql, row_limit, cancel).await,
-            Session::BigQuery(session) => {
-                let kind = session.plan(sql, cancel).await?.kind;
-                if kind != "SELECT" {
-                    return Err(AppError::Unsupported(format!(
-                        "An agent may only read here, and BigQuery calls this a {kind} statement."
-                    )));
-                }
-                session.execute(sql, row_limit, cancel).await
+            Session::Postgres(session) => {
+                session
+                    .execute_reading(&reading.sql, hidden, row_limit, cancel)
+                    .await
             }
+            Session::BigQuery(session) => session.execute(&reading.sql, row_limit, cancel).await,
+        }
+    }
+
+    /// `explain`, for the same caller.
+    pub async fn explain_reading(
+        &self,
+        sql: &str,
+        analyze: bool,
+        hidden: &[HiddenColumn],
+        cancel: &CancellationToken,
+    ) -> Result<QueryPlan, AppError> {
+        match self {
+            Session::Postgres(session) => {
+                session.explain_reading(sql, analyze, hidden, cancel).await
+            }
+            Session::BigQuery(_) => Err(not_yet("explain a query")),
+        }
+    }
+
+    /// The names of the columns `sql` returns, as it is written and with the
+    /// hidden ones kept out. Refused where the hidden ones cannot be.
+    pub async fn returned(
+        &self,
+        sql: &str,
+        hidden: &[HiddenColumn],
+    ) -> Result<(Vec<String>, Vec<String>), AppError> {
+        match self {
+            Session::Postgres(session) => session.returned(sql, hidden).await,
+            Session::BigQuery(session) => session.returned(sql, hidden).await,
+        }
+    }
+
+    /// `returned`, of a table read whole.
+    pub async fn returned_by_table(
+        &self,
+        schema: &str,
+        table: &str,
+        hidden: &[HiddenColumn],
+    ) -> Result<(Vec<String>, Vec<String>), AppError> {
+        match self {
+            Session::Postgres(session) => {
+                let sql = crate::drivers::postgres::select_all(schema, table);
+                session.returned(&sql, hidden).await
+            }
+            Session::BigQuery(session) => session.returned_by_table(schema, table, hidden).await,
         }
     }
 
@@ -440,6 +502,7 @@ mod tests {
             command_while_selected: false,
             production: false,
             open_to_agents: false,
+            agent_scan_limit: None,
             time_zone: None,
         }
     }

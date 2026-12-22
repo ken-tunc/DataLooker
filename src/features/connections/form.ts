@@ -24,6 +24,8 @@ export type ConnectionFormValues = {
   timeZone: string;
   production: boolean;
   openToAgents: boolean;
+  /** In GiB, for BigQuery alone; blank for no limit. */
+  agentScanLimit: string;
 };
 
 export type FieldErrors = Partial<Record<keyof ConnectionFormValues, string>>;
@@ -50,6 +52,7 @@ export const EMPTY_FORM: ConnectionFormValues = {
   timeZone: "",
   production: false,
   openToAgents: false,
+  agentScanLimit: "",
 };
 
 export type ParseResult =
@@ -77,6 +80,7 @@ export function parseConnectionForm(
   const label = required("label", "Label");
   let config: SaveConnectionInput["config"];
   let secret: string | null = null;
+  let scanLimit: number | null = null;
   if (values.kind === "postgres") {
     const port = readPort(values.port);
     if (typeof port === "string") errors.port = port;
@@ -91,6 +95,9 @@ export function parseConnectionForm(
       username: required("username", "Username"),
     };
   } else {
+    const limit = readScanLimit(values.agentScanLimit);
+    if (typeof limit === "string") errors.agentScanLimit = limit;
+    else scanLimit = limit;
     const account = values.account.trim();
     config = {
       kind: "bigquery",
@@ -119,6 +126,7 @@ export function parseConnectionForm(
       time_zone: values.timeZone === "" ? null : values.timeZone,
       production: values.production,
       open_to_agents: values.openToAgents,
+      agent_scan_limit: scanLimit,
     },
   };
 }
@@ -129,6 +137,26 @@ function readPort(text: string): number | string {
   if (!/^\d+$/.test(trimmed)) return "Port must be a whole number";
   const port = Number(trimmed);
   return port >= 1 && port <= 65535 ? port : "Port must be between 1 and 65535";
+}
+
+const GIB = 1024 ** 3;
+
+/** The limit in bytes, null for none, or what is wrong with it. */
+function readScanLimit(text: string): number | null | string {
+  const trimmed = text.trim();
+  if (trimmed === "") return null;
+  const bytes = Math.round(Number(trimmed) * GIB);
+  // Also what refuses a NaN.
+  if (!(bytes > 0)) return "Limit must be a number above 0, or blank for none";
+  return Number.isSafeInteger(bytes) ? bytes : "Limit is too large";
+}
+
+/** The shortest number that reads back as the same bytes, which is what was typed. */
+function writeScanLimit(bytes: number | null): string {
+  if (bytes === null) return "";
+  let digits = 1;
+  while (digits < 17 && readScanLimit((bytes / GIB).toPrecision(digits)) !== bytes) digits += 1;
+  return String(Number((bytes / GIB).toPrecision(digits)));
 }
 
 export function formValuesFrom(record: ConnectionRecord, mode: FormMode): ConnectionFormValues {
@@ -145,6 +173,7 @@ export function formValuesFrom(record: ConnectionRecord, mode: FormMode): Connec
     production: record.production,
     // Opened knowingly, connection by connection: a copy may reach another database.
     openToAgents: mode === "edit" && record.open_to_agents,
+    agentScanLimit: writeScanLimit(record.agent_scan_limit),
     ...(config.kind === "postgres"
       ? {
           host: config.host,
@@ -179,6 +208,7 @@ if (import.meta.vitest) {
     time_zone: "Asia/Tokyo",
     production: true,
     open_to_agents: true,
+    agent_scan_limit: null,
     created_at: "2026-09-20T00:00:00Z",
   };
 
@@ -220,6 +250,7 @@ if (import.meta.vitest) {
           time_zone: null,
           production: false,
           open_to_agents: false,
+          agent_scan_limit: null,
         },
       });
     });
@@ -327,6 +358,29 @@ if (import.meta.vitest) {
       expect(tokyo.ok && tokyo.input.time_zone).toBe("Asia/Tokyo");
     });
 
+    it("reads the agents' limit in GiB, and shows it again as it was typed", () => {
+      for (const typed of ["100", "0.1", "2.5"]) {
+        const result = parseConnectionForm({ ...bq, agentScanLimit: ` ${typed} ` }, "new", null);
+        const limit = result.ok ? result.input.agent_scan_limit : null;
+        expect(limit).toBe(Math.round(Number(typed) * 1024 ** 3));
+        expect(formValuesFrom({ ...record, agent_scan_limit: limit }, "edit").agentScanLimit).toBe(
+          typed,
+        );
+      }
+      const blank = parseConnectionForm({ ...bq, agentScanLimit: " " }, "new", null);
+      expect(blank.ok && blank.input.agent_scan_limit).toBeNull();
+    });
+
+    it.each(["0", "-1", "ten", "1e300"])("rejects the limit %o", (agentScanLimit) => {
+      const result = parseConnectionForm({ ...bq, agentScanLimit }, "new", null);
+      expect(!result.ok && result.errors.agentScanLimit).toBeTruthy();
+    });
+
+    it("sends no limit for PostgreSQL, whatever was typed before switching to it", () => {
+      const result = parseConnectionForm({ ...valid, agentScanLimit: "ten" }, "new", null);
+      expect(result.ok && result.input.agent_scan_limit).toBeNull();
+    });
+
     it.each(["0", "70000", "abc", ""])("rejects the port %o", (port) => {
       const result = parseConnectionForm({ ...valid, port }, "new", null);
       expect(!result.ok && result.errors.port).toBeTruthy();
@@ -373,6 +427,7 @@ if (import.meta.vitest) {
           time_zone: null,
           production: false,
           open_to_agents: false,
+          agent_scan_limit: null,
         },
         "edit",
       );

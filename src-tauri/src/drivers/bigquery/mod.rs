@@ -1,6 +1,7 @@
 mod api;
 mod credentials;
 mod estimate;
+mod hidden;
 mod preview;
 mod query;
 mod risks;
@@ -20,7 +21,10 @@ use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
 
 use crate::db::connection::BigQueryCredentials;
-use crate::drivers::{Column, Preview, QueryResult, Risk, SchemaTree, TableKeys, TablePage};
+use crate::db::limits::HiddenColumn;
+use crate::drivers::{
+    Column, Preview, QueryResult, Reading, Risk, Scan, SchemaTree, TableKeys, TablePage,
+};
 use crate::error::AppError;
 use api::{Client, Plan, Query, TableReference};
 pub use estimate::Estimate;
@@ -38,6 +42,25 @@ const NOTHING_AT_ALL: &str = "SELECT 1";
 
 /// A table's partition columns, or `None` for none, and when that was asked.
 type Asked = (Instant, Option<Vec<String>>);
+
+/// What the dry run said a statement would read.
+fn scan(planned: &Plan) -> Scan {
+    Scan {
+        bytes: planned
+            .total_bytes_processed
+            .as_deref()
+            .and_then(|bytes| bytes.parse().ok())
+            .unwrap_or_default(),
+        at_most: matches!(
+            planned.total_bytes_processed_accuracy.as_deref(),
+            Some("PRECISE" | "UPPER_BOUND")
+        ),
+    }
+}
+
+fn viewed(table: &api::Table) -> bool {
+    matches!(table.kind.as_deref(), Some("VIEW" | "MATERIALIZED_VIEW"))
+}
 
 /// What a dry run said of a statement.
 pub struct Planned {
@@ -121,10 +144,7 @@ impl BigQuerySession {
         cancel: &CancellationToken,
     ) -> Result<Estimate, AppError> {
         let planned = self.dry_run(sql, cancel).await?;
-        let bytes = planned
-            .total_bytes_processed
-            .and_then(|bytes| bytes.parse().ok())
-            .unwrap_or_default();
+        let bytes = scan(&planned).bytes;
 
         let tables = planned.referenced_tables.unwrap_or_default();
         let asked = try_join_all(tables.iter().map(|table| self.partitioning(table)));
@@ -143,6 +163,158 @@ impl BigQuerySession {
             at_least: risks::dynamic(sql),
             unpruned: estimate::unpruned(sql, &read),
         })
+    }
+
+    /// Holds an agent to reading, and keeps the `hidden` columns out of what it
+    /// reads: this says what to run in the place of `sql`, or refuses it.
+    pub async fn prepare_reading(
+        &self,
+        sql: &str,
+        hidden: &[HiddenColumn],
+        cancel: &CancellationToken,
+    ) -> Result<Reading, AppError> {
+        let (sql, planned) = self.kept(sql, hidden, cancel).await?;
+        Ok(Reading {
+            sql,
+            scan: Some(scan(&planned)),
+        })
+    }
+
+    async fn kept(
+        &self,
+        sql: &str,
+        hidden: &[HiddenColumn],
+        cancel: &CancellationToken,
+    ) -> Result<(String, Plan), AppError> {
+        let tables = tokio::select! {
+            tables = self.covered(hidden) => tables?,
+            () = cancel.cancelled() => return Err(AppError::Cancelled),
+        };
+        let kept = hidden::rewrite(sql, &tables);
+        let planned = self
+            .dry_run(&kept.probe, cancel)
+            .await
+            .map_err(|e| hidden::explained(e, &kept.hidden))?;
+        let kind = planned.statement_type.as_deref().unwrap_or("unknown");
+        if kind != "SELECT" {
+            return Err(AppError::Unsupported(format!(
+                "An agent may only read here, and BigQuery calls this a {kind} statement."
+            )));
+        }
+        if !tables.is_empty() {
+            hidden::check(&planned, &tables.iter().collect::<Vec<_>>())?;
+        }
+        // The probe does not read what it replaced either, and a view with
+        // hidden columns may give those of another table in its other ones.
+        for named in &kept.named {
+            let others: Vec<_> = tables
+                .iter()
+                .filter(|table| !std::ptr::eq(*table, *named))
+                .collect();
+            if !others.is_empty() && self.is_view(&named.dataset, &named.table).await? {
+                let planned = self.dry_run(&named.rows(), cancel).await?;
+                hidden::check(&planned, &others)?;
+            }
+        }
+        // The probe reads none of the tables it replaced, so what they cost is
+        // asked for too.
+        let planned = if kept.sql == kept.probe {
+            planned
+        } else {
+            self.dry_run(&kept.sql, cancel)
+                .await
+                .map_err(|e| hidden::explained(e, &kept.hidden))?
+        };
+        Ok((kept.sql, planned))
+    }
+
+    async fn is_view(&self, dataset: &str, table: &str) -> Result<bool, AppError> {
+        let client = self.client().await?;
+        let found = client.table(&self.project_id, dataset, table).await?;
+        Ok(viewed(&found))
+    }
+
+    /// Every table with a hidden column, as it is now.
+    async fn covered(&self, hidden: &[HiddenColumn]) -> Result<Vec<hidden::Covered>, AppError> {
+        let mut tables: Vec<(&str, &str)> = hidden
+            .iter()
+            .map(|h| (h.schema.as_str(), h.table.as_str()))
+            .collect();
+        tables.sort_unstable();
+        tables.dedup();
+        try_join_all(tables.into_iter().map(|(dataset, table)| async move {
+            let columns = self.described(&self.project_id, dataset, table).await?;
+            hidden::Covered::new(&self.project_id, dataset, table, columns, hidden)
+        }))
+        .await
+    }
+
+    /// The names of the columns `sql` returns, as it is written and with the
+    /// hidden ones kept out.
+    pub async fn returned(
+        &self,
+        sql: &str,
+        hidden: &[HiddenColumn],
+    ) -> Result<(Vec<String>, Vec<String>), AppError> {
+        let names = |planned: Plan| -> Vec<String> {
+            let fields = planned.schema.map(|schema| schema.fields);
+            fields
+                .unwrap_or_default()
+                .into_iter()
+                .map(|field| field.name)
+                .collect()
+        };
+        let cancel = CancellationToken::new();
+        let (kept, visible) = self.kept(sql, hidden, &cancel).await?;
+        if kept != sql && hidden::takes_a_row(sql, &self.covered(hidden).await?) {
+            return Err(AppError::Conflict(
+                "the statement may use a whole row of a table with hidden columns as one value"
+                    .into(),
+            ));
+        }
+        let all = self.dry_run(sql, &cancel).await?;
+        Ok((names(all), names(visible)))
+    }
+
+    /// `returned`, of a table read whole. Only a view is asked about with a
+    /// statement: a table may refuse one that has no filter.
+    pub async fn returned_by_table(
+        &self,
+        dataset: &str,
+        table: &str,
+        hidden: &[HiddenColumn],
+    ) -> Result<(Vec<String>, Vec<String>), AppError> {
+        let found = self
+            .client()
+            .await?
+            .table(&self.project_id, dataset, table)
+            .await?;
+        if viewed(&found) {
+            let sql = format!(
+                "SELECT * FROM {}.{}",
+                hidden::quote(dataset),
+                hidden::quote(table)
+            );
+            return self.returned(&sql, hidden).await;
+        }
+        let all: Vec<String> = found
+            .schema
+            .map(|schema| schema.fields)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|field| field.name)
+            .collect();
+        let is_hidden = |name: &String| {
+            hidden
+                .iter()
+                .any(|h| h.of(dataset, table) && h.column.eq_ignore_ascii_case(name))
+        };
+        let visible = all
+            .iter()
+            .filter(|name| !is_hidden(name))
+            .cloned()
+            .collect();
+        Ok((all, visible))
     }
 
     async fn partitioning(&self, table: &TableReference) -> Result<Option<Vec<String>>, AppError> {

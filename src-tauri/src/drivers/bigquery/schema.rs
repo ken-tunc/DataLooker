@@ -214,7 +214,10 @@ fn spelled(field: &Field) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        scalar => scalar.to_string(),
+        scalar => match &field.range_element_type {
+            Some(element) => format!("{scalar}<{}>", canonical(&element.kind)),
+            None => scalar.to_string(),
+        },
     };
     if repeated(field) {
         format!("ARRAY<{base}>")
@@ -336,6 +339,7 @@ fn kind_of(table_type: Option<&str>) -> TableKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::drivers::bigquery::api::RangeElement;
     use serde_json::json;
 
     fn row(dataset: &str, table: &str, kind: &str) -> Vec<Value> {
@@ -390,6 +394,7 @@ mod tests {
             kind: kind.to_string(),
             mode: mode.map(str::to_string),
             fields: None,
+            range_element_type: None,
         }
     }
 
@@ -407,6 +412,11 @@ mod tests {
             "ARRAY<STRUCT<`sku` STRING, `at` TIMESTAMP, `tags` ARRAY<STRING>>>"
         );
         assert_eq!(spelled(&field("n", "INTEGER", None)), "INT64");
+        let mut open = field("open", "RANGE", None);
+        open.range_element_type = Some(RangeElement {
+            kind: "DATE".to_string(),
+        });
+        assert_eq!(spelled(&open), "RANGE<DATE>");
     }
 
     #[test]

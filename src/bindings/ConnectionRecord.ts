@@ -21,4 +21,9 @@ production: boolean,
 /**
  * Whether an agent may see it. One that may not is not told it exists.
  */
-open_to_agents: boolean, created_at: string, };
+open_to_agents: boolean, 
+/**
+ * The most bytes agents may scan in a day, or nothing for no limit; see
+ * `limits`. Well within a JSON number's exact range.
+ */
+agent_scan_limit: number | null, created_at: string, };

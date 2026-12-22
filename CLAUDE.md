@@ -161,6 +161,16 @@ A BigQuery statement is dry-run first and runs only if BigQuery calls it a `SELE
 agent has its own sessions, a row cap and a deadline, since nobody is watching to
 cancel it. Its runs are logged beside the reader's and marked.
 
+A column the reader hides from agents is taken out of the statement, not out of its result:
+a name looked for in the result is lost to an alias, and a `WHERE` that guesses gives a value
+away without returning it. The table is replaced, where the statement names it, by a query of
+its other columns, and whatever could reach it unnamed is followed or refused. In doubt an
+agent is refused, down to every statement on the connection once a hidden column is gone,
+since it may only have been renamed. What the reader shares is held to the same.
+
+A day's scan limit is counted by BigQuery's estimate, before the statement runs, and nothing is
+given back: what was billed is known too late to refuse it, or never for a statement given up on.
+
 A statement an agent may not run is handed to the reader instead: it opens in a tab and
 runs, if at all, on the reader's session by the reader's hand, so read-only holds without
 the reader copying between the agent and the editor.

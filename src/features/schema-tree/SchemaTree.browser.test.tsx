@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import type { HiddenColumn } from "../../bindings/HiddenColumn";
 import type { SchemaTree as Tree } from "../../bindings/SchemaTree";
 import { renderApp, stubIpc } from "../../test/harness";
 import { treeRows } from "./rows";
@@ -337,5 +338,31 @@ describe("SchemaTree", () => {
     await screen.getByText("orders", { exact: true }).click();
 
     expect(onOpenTable).toHaveBeenCalledWith("shop", "orders");
+  });
+
+  it("hides a column from agents, and says it is hidden", async () => {
+    const hidden: HiddenColumn[] = [];
+    const { ipc, screen } = await schemaTree({
+      hidden_columns: () => [...hidden],
+      hide_column: ({ column }) => {
+        hidden.push(column);
+        return null;
+      },
+    });
+    await screen.getByText("shop").click();
+    await screen.getByRole("button", { name: "Expand orders", exact: true }).click();
+    const hide = screen.getByRole("button", { name: "Hide total from agents" });
+    await expect.element(hide).toHaveAttribute("aria-pressed", "false");
+
+    await hide.click();
+
+    await expect.element(hide).toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(screen.getByRole("button", { name: "Hide id from agents" }))
+      .toHaveAttribute("aria-pressed", "false");
+    expect(ipc.sent("hide_column")).toEqual({
+      connection_id: "c1",
+      column: { schema: "shop", table: "orders", column: "total" },
+    });
   });
 });

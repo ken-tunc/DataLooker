@@ -178,6 +178,7 @@ mod tests {
             kind: kind.to_string(),
             mode: None,
             fields: None,
+            range_element_type: None,
         }
     }
 

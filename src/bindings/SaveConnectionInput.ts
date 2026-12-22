@@ -29,4 +29,8 @@ production: boolean,
 /**
  * Let agents see it and read what it holds.
  */
-open_to_agents: boolean, };
+open_to_agents: boolean, 
+/**
+ * The most bytes agents may scan in a day, or nothing for no limit.
+ */
+agent_scan_limit: number | null, };

@@ -37,9 +37,7 @@ pub async fn run(conn: &mut PgConnection, statement: &str) -> Result<Value, Driv
         conn.execute("BEGIN READ ONLY").await?;
     }
 
-    let result = sqlx::query_scalar::<_, Value>(AssertSqlSafe(statement))
-        .fetch_one(&mut *conn)
-        .await;
+    let result = plan(conn, statement).await;
 
     let ending = if inside {
         sqlx::raw_sql(
@@ -53,12 +51,20 @@ pub async fn run(conn: &mut PgConnection, statement: &str) -> Result<Value, Driv
     // A transaction that will not end leaves a connection in an unknown state,
     // so it is dropped.
     match (result, ending) {
-        (result, Ok(_)) => Ok(only_plan(result?)),
+        (result, Ok(_)) => Ok(result?),
         (result, Err(ending)) => Err(DriverError::Broken(match result {
             Ok(_) => format!("the read-only transaction would not end: {ending}"),
             Err(e) => format!("{e}, and the read-only transaction would not end: {ending}"),
         })),
     }
+}
+
+/// Runs `statement` in the transaction the caller began.
+pub async fn plan(conn: &mut PgConnection, statement: &str) -> Result<Value, sqlx::Error> {
+    sqlx::query_scalar::<_, Value>(AssertSqlSafe(statement))
+        .fetch_one(conn)
+        .await
+        .map(only_plan)
 }
 
 /// `FORMAT JSON` answers with an array holding one plan per statement, and

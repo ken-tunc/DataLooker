@@ -118,6 +118,8 @@ impl App {
             return Err(closed_to_agents());
         }
         let connection_id = cells.connection_id.clone();
+        let hidden = self.hidden_columns(&connection_id).await?;
+        self.refuse_hidden(&cells, &hidden).await?;
         {
             // Held while storing: shutting the door takes the server away before it
             // forgets what was shared, so nothing is stored in between.
@@ -136,6 +138,15 @@ impl App {
             self.stop_sharing_from(&connection_id);
             open?;
             return Err(closed_to_agents());
+        }
+        // So may a column of it have been hidden.
+        let now = self.hidden_columns(&connection_id).await;
+        if !matches!(&now, Ok(now) if *now == hidden) {
+            self.stop_sharing_from(&connection_id);
+            now?;
+            return Err(AppError::Conflict(
+                "what is hidden from agents changed meanwhile; share the cells again".into(),
+            ));
         }
         Ok(())
     }
@@ -341,6 +352,7 @@ mod tests {
             command_while_selected: false,
             production: false,
             open_to_agents,
+            agent_scan_limit: None,
             time_zone: None,
         }
     }

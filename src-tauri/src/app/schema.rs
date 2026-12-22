@@ -17,6 +17,8 @@ pub struct TableDescription {
     pub indexes: Option<Vec<Index>>,
     /// Only those the reader approved.
     pub notes: Vec<TableNote>,
+    /// The columns whose values an agent is not given.
+    pub hidden: Vec<String>,
 }
 
 impl App {
@@ -71,7 +73,15 @@ impl App {
                 tokio::try_join!(session.columns(schema, table), session.keys(schema, table))?;
             let indexes = session.indexes_within(schema, table, INDEXES_WAIT).await?;
             let notes = note::approved(&self.pool, connection_id, schema, table).await?;
+            let hidden = self
+                .hidden_columns(connection_id)
+                .await?
+                .into_iter()
+                .filter(|hidden| hidden.of(schema, table))
+                .map(|hidden| hidden.column)
+                .collect();
             Ok(TableDescription {
+                hidden,
                 columns,
                 keys,
                 indexes,
