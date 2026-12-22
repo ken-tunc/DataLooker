@@ -120,6 +120,11 @@ export function tableIndexes(connectionId: string, schema: string, table: string
   return invoke("table_indexes", { connection_id: connectionId, schema, table });
 }
 
+/** The foreign keys the table holds and those that name it. PostgreSQL only. */
+export function tableKeys(connectionId: string, schema: string, table: string) {
+  return invoke("table_keys", { connection_id: connectionId, schema, table });
+}
+
 export function tableDefinition(connectionId: string, schema: string, table: string) {
   return invoke("table_definition", { connection_id: connectionId, schema, table });
 }

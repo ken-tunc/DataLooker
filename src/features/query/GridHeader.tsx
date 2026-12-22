@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { ArrowDown, ArrowUp, Link2 } from "lucide-react";
 import type { PointerEvent } from "react";
 import type { QueryResult } from "../../bindings/QueryResult";
 import type { ColumnSort } from "./arrange";
@@ -9,6 +9,7 @@ type Column = QueryResult["columns"][number];
 export function GridHeader({
   columns,
   widths,
+  references,
   sort,
   onSort,
   onResizeStart,
@@ -16,6 +17,8 @@ export function GridHeader({
 }: {
   columns: QueryResult["columns"];
   widths: number[];
+  /** What a foreign key column names. */
+  references?: ReadonlyMap<string, string>;
   sort: ColumnSort | null | undefined;
   onSort?: (column: number) => void;
   onResizeStart: (event: PointerEvent<HTMLElement>, index: number) => void;
@@ -34,10 +37,14 @@ export function GridHeader({
           }
           className="relative shrink-0 px-3 py-1 font-sans font-medium"
           style={{ width: widths[index] }}
-          title={`${column.name} · ${column.type_name}`}
+          title={[
+            `${column.name} · ${column.type_name}`,
+            ...(references?.has(column.name) ? [`→ ${references.get(column.name)}`] : []),
+          ].join("\n")}
         >
           <HeaderLabel
             column={column}
+            foreignKey={references?.has(column.name) ?? false}
             sorted={sort?.column === index ? sort : null}
             onSort={onSort && (() => onSort(index))}
           />
@@ -57,16 +64,21 @@ export function GridHeader({
 
 function HeaderLabel({
   column,
+  foreignKey,
   sorted,
   onSort,
 }: {
   column: Column;
+  foreignKey: boolean;
   sorted: ColumnSort | null;
   onSort?: () => void;
 }) {
   const label = (
     <>
       {column.name}
+      {foreignKey && (
+        <Link2 className="text-faint ml-1 inline size-3.5" role="img" aria-label="Foreign key" />
+      )}
       {sorted &&
         (sorted.descending ? (
           <ArrowDown className="ml-1 inline size-3.5" />

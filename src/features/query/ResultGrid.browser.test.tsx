@@ -287,6 +287,29 @@ describe("ResultGrid", () => {
       expect(text).toBe("| name |\n| --- |\n| Edsger |");
     });
 
+    it("leads from the row right-clicked, not the one the range starts at", async () => {
+      const opened: string[] = [];
+      const lead = (by: string) => (row: readonly unknown[]) => [
+        { label: `shop.${by}`, open: () => opened.push(`${by} of ${String(row[1])}`) },
+      ];
+      const screen = await peopleGrid({
+        relations: {
+          references: new Map(),
+          referenced: (row, column) => (column === "name" ? lead("teams")(row) : []),
+          referencing: lead("orders"),
+        },
+      });
+
+      await screen.getByText("1", { exact: true }).click();
+      await screen.getByText("Edsger").click({ modifiers: ["Shift"] });
+      for (const by of ["orders", "teams"]) {
+        await screen.getByText("Grace").click({ button: "right" });
+        await screen.getByRole("menuitem", { name: `shop.${by}` }).click();
+      }
+
+      expect(opened).toEqual(["orders of Grace", "teams of Grace"]);
+    });
+
     it("is copied as an INSERT only when the rows are a PostgreSQL table's", async () => {
       const table = { schema: "public", table: "people" };
       const connection = (config: ConnectionRecord["config"]): ConnectionRecord => ({

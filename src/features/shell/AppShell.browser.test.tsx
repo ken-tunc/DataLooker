@@ -212,6 +212,86 @@ describe("AppShell", () => {
     await expect.poll(titles).toEqual(["Query 1", "shop.people"]);
   });
 
+  describe("a foreign key", () => {
+    const toPeople = {
+      name: "orders_customer_fkey",
+      from_schema: "shop",
+      from_table: "orders",
+      from_columns: ["customer"],
+      to_schema: "shop",
+      to_table: "people",
+      to_columns: ["id"],
+      optional: false,
+      one_to_one: false,
+      temporal: false,
+    };
+    const column = (name: string) => ({ name, type_name: "INT8", instant: false });
+    const rows = (columns: string[], cells: number[]) => ({
+      result: {
+        columns: columns.map(column),
+        rows: [cells],
+        truncated: false,
+        elapsed_ms: 1,
+      },
+      versions: ["900"],
+    });
+
+    async function orders() {
+      const shown = await shell({
+        saved_tabs: { tabs: [{ kind: "table", schema: "shop", table: "orders" }], active: 0 },
+        preview_table: ({ table }) =>
+          table === "orders" ? rows(["id", "customer"], [7, 4242]) : rows(["id"], [4242]),
+        table_keys: ({ table }) =>
+          table === "orders"
+            ? { foreign_keys: [toPeople], referenced_by: [] }
+            : { foreign_keys: [], referenced_by: [toPeople] },
+      });
+      await shown.screen.getByRole("button", { name: "Local", exact: true }).click();
+      await expect.poll(shown.titles).toEqual(["shop.orders"]);
+      await expect.element(shown.screen.getByRole("img", { name: "Foreign key" })).toBeVisible();
+      return shown;
+    }
+
+    it("leads to the row a cell references, and back to the rows that reference it", async () => {
+      const { ipc, screen, titles, selected } = await orders();
+      const filter = screen.getByRole("combobox", { name: "Filter" });
+      await filter.fill("half a pred");
+
+      await screen
+        .getByRole("gridcell", { name: "4242", exact: true })
+        .click({ modifiers: ["Meta"] });
+
+      await expect.poll(selected).toBe("shop.people");
+      await expect.element(filter).toHaveValue('"id" = 4242');
+      await expect
+        .poll(() => ipc.sent("preview_table"))
+        .toMatchObject({ table: "people", filter: '"id" = 4242' });
+
+      await screen.getByRole("gridcell", { name: "4242", exact: true }).click({ button: "right" });
+      await screen.getByRole("menuitem", { name: "shop.orders by customer" }).click();
+
+      // The tab that was already open, whose filter is no longer the one typed.
+      await expect.poll(selected).toBe("shop.orders");
+      expect(titles()).toEqual(["shop.orders", "shop.people"]);
+      await expect.element(filter).toHaveValue('"customer" = 4242');
+      await expect
+        .poll(() => ipc.sent("preview_table"))
+        .toMatchObject({ table: "orders", filter: '"customer" = 4242' });
+    });
+
+    it("is followed from the keyboard, and only from a column that has one", async () => {
+      const { screen, titles, selected } = await orders();
+
+      await screen.getByRole("gridcell", { name: "7", exact: true }).click();
+      await userEvent.keyboard("{Shift>}{Meta>}d{/Meta}{/Shift}");
+      await screen.getByRole("gridcell", { name: "7", exact: true }).click({ modifiers: ["Meta"] });
+      expect(titles()).toEqual(["shop.orders"]);
+
+      await userEvent.keyboard("{ArrowRight}{Shift>}{Meta>}d{/Meta}{/Shift}");
+      await expect.poll(selected).toBe("shop.people");
+    });
+  });
+
   it("opens a statement out of the log behind ⌘Y in a tab of its own", async () => {
     const { screen, titles, open } = await shell({
       query_history: [

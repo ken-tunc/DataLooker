@@ -246,6 +246,21 @@ pub struct ForeignKey {
     pub optional: bool,
     /// No two rows name the same one, since the key's columns are unique.
     pub one_to_one: bool,
+    /// The last column of each end is a range, declared with `PERIOD`: the rows
+    /// named are those whose ranges cover the reference's between them, not
+    /// one that equals it.
+    pub temporal: bool,
+}
+
+/// The foreign keys at either end of one table. One that names its own table is
+/// in both.
+#[derive(Debug, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings/")]
+pub struct TableKeys {
+    /// Those the table holds.
+    pub foreign_keys: Vec<ForeignKey>,
+    /// Those that name the table.
+    pub referenced_by: Vec<ForeignKey>,
 }
 
 /// An index of a table, as the tree lists it under the table.

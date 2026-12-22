@@ -21,6 +21,7 @@ import { GridHeader } from "./GridHeader";
 import { GridMenu, type MenuItem } from "./GridMenu";
 import { type GridEditing, GridRows } from "./GridRows";
 import { useCellPeek } from "./peek";
+import type { GridRelations, Related } from "./relations";
 import { type Bounds, type Cell, sameCell, useGridSelection } from "./selection";
 
 type CopyFormat = "tsv" | "headers" | "markdown" | "json" | "insert";
@@ -45,6 +46,8 @@ type Props = {
   /** Not with `editing`, which names a row by its place in `result`. */
   arrangement?: Arrangement;
   editing?: GridEditing;
+  /** Where the rows' foreign keys lead, if they are one table's. */
+  relations?: GridRelations;
   /** Told which row holds the selected cell, for whatever acts on a row. */
   onSelectRow?: (row: number | null) => void;
   /** Whose zone points in time are shown in. */
@@ -61,6 +64,7 @@ export function ResultGrid({
   onSortColumn,
   arrangement,
   editing,
+  relations,
   onSelectRow,
   connectionId,
   table,
@@ -69,7 +73,7 @@ export function ResultGrid({
   // State, not a ref: React attaches a parent's ref after its children's
   // effects have run, so the virtualizer would measure nothing.
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ cell: Cell; x: number; y: number } | null>(null);
   const { show } = useToast();
   const timeZone = useTimeZone(connectionId);
   // Only PostgreSQL's INSERT is written.
@@ -99,6 +103,21 @@ export function ResultGrid({
   function valueAt({ row, column }: Cell): unknown {
     const pending = editing?.pendingValue(row, result.columns[column]?.name ?? "");
     return pending === undefined ? rows[row]?.[column] : pending;
+  }
+
+  function rowAsShown(row: number): unknown[] {
+    return result.columns.map((_, column) => valueAt({ row, column }));
+  }
+
+  function referencedBy(cell: Cell): Related[] {
+    const column = result.columns[cell.column]?.name;
+    if (!relations || column === undefined) return [];
+    return relations.referenced(rowAsShown(cell.row), column);
+  }
+
+  /** The first, where a column is in several keys: the menu lists them all. */
+  function follow(cell: Cell) {
+    referencedBy(cell)[0]?.open();
   }
 
   /** The cells a range holds as the grid shows them, or all of them. */
@@ -161,7 +180,32 @@ export function ResultGrid({
     }
   }
 
-  const menuItems: MenuItem[] = [
+  /** Of the cell under the pointer, which need not be where the range starts. */
+  function relatedItems(cell: Cell): MenuItem[] {
+    const section = (heading: string, related: Related[], keys?: string): MenuItem[] =>
+      related.length === 0
+        ? []
+        : [
+            { heading },
+            ...related.map(({ label, open }, index) => ({
+              label,
+              keys: index === 0 ? keys : undefined,
+              run: open,
+            })),
+          ];
+    const items = [
+      // The keys act on the cell the range starts at.
+      ...section(
+        "References",
+        referencedBy(cell),
+        sameCell(selection.anchor, cell) ? "⇧⌘D" : undefined,
+      ),
+      ...section("Referenced by", relations?.referencing(rowAsShown(cell.row)) ?? []),
+    ];
+    return items.length === 0 ? [] : ["divider", ...items];
+  }
+
+  const menuItems = (cell: Cell): MenuItem[] => [
     { label: "Copy", keys: "⌘C", run: () => copy("tsv") },
     { label: "Copy with headers", run: () => copy("headers") },
     { label: "Copy as Markdown", run: () => copy("markdown") },
@@ -170,11 +214,12 @@ export function ResultGrid({
     "divider",
     { label: "Save all as CSV…", run: () => void save("csv") },
     { label: "Save all as JSON…", run: () => void save("json") },
+    ...relatedItems(cell),
   ];
 
   function openMenu(cell: Cell, x: number, y: number) {
     selection.selectForMenu(cell);
-    setMenu({ x, y });
+    setMenu({ cell, x, y });
   }
 
   /** Space shows the selected cell in full, as Quick Look opens a file. */
@@ -195,6 +240,11 @@ export function ResultGrid({
     if (event.key === " ") {
       event.preventDefault();
       togglePeek(selection.anchor);
+      return;
+    }
+    if (event.key.toLowerCase() === "d" && event.shiftKey && event.metaKey) {
+      event.preventDefault();
+      follow(selection.anchor);
       return;
     }
     if (event.key === "c" && (event.metaKey || event.ctrlKey)) {
@@ -225,6 +275,7 @@ export function ResultGrid({
           <GridHeader
             columns={result.columns}
             widths={widths}
+            references={relations?.references}
             sort={sort}
             onSort={onSortColumn}
             onResizeStart={startResize}
@@ -240,6 +291,7 @@ export function ResultGrid({
             editing={editing}
             find={arrangement?.find ?? ""}
             onMenu={openMenu}
+            onFollow={relations && follow}
           />
         </div>
       </div>
@@ -253,7 +305,7 @@ export function ResultGrid({
       {menu && (
         <GridMenu
           at={menu}
-          items={menuItems}
+          items={menuItems(menu.cell)}
           onClose={() => {
             setMenu(null);
             scroller?.focus();

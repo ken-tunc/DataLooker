@@ -41,7 +41,7 @@ use crate::db::template::QueryTemplate;
 use crate::drivers::bigquery::Estimate;
 use crate::drivers::{
     Column, Index, QueryPlan, QueryResult, Risk, SchemaDiagram, SchemaTree, TableDefinition,
-    TablePage, TableShape, TransactionState,
+    TableKeys, TablePage, TableShape, TransactionState,
 };
 use crate::error::AppError;
 use crate::lsp::{LanguageServerState, LspExit, LspMessage};
@@ -137,6 +137,7 @@ commands! {
     schema::schema_diagram(SchemaArgs) -> SchemaDiagram;
     schema::table_columns(TableArgs) -> Vec<Column>;
     schema::table_indexes(TableArgs) -> Vec<Index>;
+    schema::table_keys(TableArgs) -> TableKeys;
     schema::table_definition(TableArgs) -> TableDefinition;
     schema::routine_definition(RoutineArgs) -> String;
     preview::preview_table(PreviewRequest) -> TablePage;

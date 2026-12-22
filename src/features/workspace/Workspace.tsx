@@ -56,7 +56,7 @@ export function Workspace({ connectionId, tabs, hidden, onFindTable }: Props) {
             onSqlChange={(sql) => tabs.writeSql(connectionId, tab.id, sql)}
             onRun={() => tabs.adopt(connectionId, tab.id)}
             onOpenStructure={(schema, table) =>
-              tabs.openTable(connectionId, schema, table, "structure")
+              tabs.openTable(connectionId, schema, table, { shows: "structure" })
             }
             onFindTable={onFindTable}
           />
@@ -84,6 +84,9 @@ export function Workspace({ connectionId, tabs, hidden, onFindTable }: Props) {
             tab={tab}
             hidden={hidden || tab.id !== state.activeId}
             onView={(view) => tabs.readTable(connectionId, tab.id, view)}
+            onOpenRows={(schema, table, filter) =>
+              tabs.openTable(connectionId, schema, table, { filter })
+            }
             onUnsaved={(unsaved) => tabs.markUnsaved(connectionId, tab.id, unsaved)}
           />
         ),

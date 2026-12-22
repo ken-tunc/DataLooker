@@ -73,6 +73,7 @@ if (import.meta.vitest) {
     to_columns: ["id"],
     optional: false,
     one_to_one: false,
+    temporal: false,
   };
   const diagram: SchemaDiagram = {
     tables: [

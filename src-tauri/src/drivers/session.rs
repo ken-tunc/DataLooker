@@ -10,7 +10,7 @@ use crate::drivers::bigquery::{BigQuerySession, Estimate};
 use crate::drivers::postgres::{Edits, Plan, PostgresSession};
 use crate::drivers::{
     Column, Index, Preview, QueryPlan, QueryResult, Risk, SchemaDiagram, SchemaTree,
-    TableDefinition, TablePage, TableShape, TransactionState,
+    TableDefinition, TableKeys, TablePage, TableShape, TransactionState,
 };
 use crate::error::AppError;
 use crate::secrets::SecretStore;
@@ -138,6 +138,13 @@ impl Session {
         match self {
             Session::Postgres(session) => session.schema_diagram(schema).await,
             Session::BigQuery(_) => Err(not_yet("draw a dataset's keys")),
+        }
+    }
+
+    pub async fn keys(&self, schema: &str, table: &str) -> Result<TableKeys, AppError> {
+        match self {
+            Session::Postgres(session) => session.keys(schema, table).await,
+            Session::BigQuery(_) => Err(not_yet("list a table's keys")),
         }
     }
 

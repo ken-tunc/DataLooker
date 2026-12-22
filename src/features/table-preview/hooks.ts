@@ -11,6 +11,7 @@ import {
   previewCost,
   previewTable,
   tableDefinition,
+  tableKeys,
   tableShape,
 } from "../../lib/commands";
 import type { Tab } from "../tabs/tabs";
@@ -27,6 +28,15 @@ export function useTableShape(connectionId: string, schema: string, table: strin
     enabled: ready,
     queryKey: previewKeys.shape(connectionId, schema, table),
     queryFn: () => tableShape(connectionId, schema, table),
+    staleTime: SHAPE_STALE_TIME,
+  });
+}
+
+export function useTableKeys(connectionId: string, schema: string, table: string, ready: boolean) {
+  return useQuery({
+    enabled: ready,
+    queryKey: previewKeys.relations(connectionId, schema, table),
+    queryFn: () => tableKeys(connectionId, schema, table),
     staleTime: SHAPE_STALE_TIME,
   });
 }
