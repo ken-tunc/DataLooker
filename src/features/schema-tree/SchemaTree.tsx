@@ -1,8 +1,9 @@
-import { ChevronRight, RotateCw } from "lucide-react";
+import { ChevronRight, RotateCw, Workflow } from "lucide-react";
 import { useState } from "react";
 import type { UserTypeKind } from "../../bindings/UserTypeKind";
 import { useFixedRows } from "../../lib/fixedRows";
 import { describeError } from "../../lib/invoke";
+import { useDriver } from "../connections/hooks";
 import { formatBytes } from "../query-estimate/format";
 import { useColumnsOf, useIndexesOf, useRefreshSchemaTree, useSchemaTree } from "./hooks";
 import {
@@ -27,15 +28,18 @@ const NAME = "max-w-full shrink-0 truncate";
 /** Indent per depth: a flat list has no nesting of its own. */
 const INDENTS = ["pl-2", "pl-6", "pl-10", "pl-14", "pl-18"];
 
-/** What a row can open: a table, or a routine's definition. */
+/** What a row can open: a table, a routine's definition, or a schema's diagram. */
 export type Openers = {
   onOpenTable: (schema: string, table: string) => void;
   onOpenRoutine: (schema: string, name: string, args: string) => void;
+  /** Null where the driver has no foreign keys to draw. */
+  onOpenDiagram: ((schema: string) => void) | null;
 };
 
 type Props = { connectionId: string } & Openers;
 
-export function SchemaTree({ connectionId, ...openers }: Props) {
+export function SchemaTree({ connectionId, onOpenDiagram, ...openers }: Props) {
+  const driver = useDriver(connectionId);
   const tree = useSchemaTree(connectionId);
   const refresh = useRefreshSchemaTree(connectionId);
   // State, not a ref: see ResultGrid.
@@ -105,7 +109,13 @@ export function SchemaTree({ connectionId, ...openers }: Props) {
       )}
 
       <div ref={setScroller} className="min-h-0 flex-1 overflow-auto">
-        <Rows rows={rows} scroller={scroller} onToggle={toggle} {...openers} />
+        <Rows
+          rows={rows}
+          scroller={scroller}
+          onToggle={toggle}
+          onOpenDiagram={driver === "postgres" ? onOpenDiagram : null}
+          {...openers}
+        />
       </div>
     </div>
   );
@@ -156,6 +166,7 @@ function Row({
   onToggle,
   onOpenTable,
   onOpenRoutine,
+  onOpenDiagram,
 }: {
   row: TreeRow;
   onToggle: (id: string) => void;
@@ -273,8 +284,9 @@ function Row({
     );
   }
 
-  // A schema, a folder or a shard group only expands. A table's row is two
-  // controls: the chevron shows its columns, and the name opens the table.
+  // A folder or a shard group only expands, and so does a schema but for the
+  // button at its end. A table's row is two controls: the chevron shows its
+  // columns, and the name opens the table.
   if (row.kind === "schema" || row.kind === "folder" || row.kind === "shards") {
     const [name, beside] =
       row.kind === "schema"
@@ -282,17 +294,32 @@ function Row({
         : row.kind === "folder"
           ? [row.title, String(row.count)]
           : [`${row.prefix}_*`, `${row.shards} shard${row.shards === 1 ? "" : "s"}`];
-    return (
+    const toggle = (
       <button
         type="button"
         aria-expanded={row.expanded}
-        className={`hover:bg-base-200 flex w-full cursor-pointer items-baseline gap-1 py-0.5 pr-2 text-left text-sm ${row.kind === "schema" ? "font-medium" : ""} ${indent}`}
+        className={`hover:bg-base-200 flex w-full min-w-0 cursor-pointer items-baseline gap-1 py-0.5 pr-2 text-left text-sm ${row.kind === "schema" ? "font-medium" : ""} ${indent}`}
         onClick={() => onToggle(row.id)}
       >
         <Chevron expanded={row.expanded} />
         <span className={NAME}>{name}</span>
         <span className="text-faint shrink-0 text-xs">{beside}</span>
       </button>
+    );
+    if (row.kind !== "schema" || !onOpenDiagram) return toggle;
+    return (
+      <>
+        {toggle}
+        <button
+          type="button"
+          className="btn btn-ghost btn-xs btn-square text-faint mr-1 shrink-0"
+          aria-label={`Draw ${row.name} as a diagram`}
+          title="Draw its tables and foreign keys"
+          onClick={() => onOpenDiagram(row.name)}
+        >
+          <Workflow className="size-3.5" />
+        </button>
+      </>
     );
   }
 

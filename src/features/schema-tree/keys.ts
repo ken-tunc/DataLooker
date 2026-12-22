@@ -7,6 +7,8 @@ export const schemaKeys = {
   all: ["schema"] as const,
   of: (connectionId: string) => [...schemaKeys.all, connectionId] as const,
   tree: (connectionId: string) => [...schemaKeys.of(connectionId), "tree"] as const,
+  diagram: (connectionId: string, schema: string) =>
+    [...schemaKeys.of(connectionId), "diagram", schema] as const,
   columns: (connectionId: string, schema: string, table: string) =>
     [...schemaKeys.of(connectionId), "columns", schema, table] as const,
   indexes: (connectionId: string, schema: string, table: string) =>

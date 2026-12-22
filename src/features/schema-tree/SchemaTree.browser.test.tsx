@@ -54,12 +54,18 @@ async function schemaTree(replies: Parameters<typeof stubIpc>[0] = {}) {
   const ipc = stubIpc({ schema_tree: tree, table_columns: columns, ...replies });
   const onOpenTable = vi.fn();
   const onOpenRoutine = vi.fn();
+  const onOpenDiagram = vi.fn();
   const screen = await renderApp(
     <div className="h-96">
-      <SchemaTree connectionId="c1" onOpenTable={onOpenTable} onOpenRoutine={onOpenRoutine} />
+      <SchemaTree
+        connectionId="c1"
+        onOpenTable={onOpenTable}
+        onOpenRoutine={onOpenRoutine}
+        onOpenDiagram={onOpenDiagram}
+      />
     </div>,
   );
-  return { ipc, screen, onOpenTable, onOpenRoutine };
+  return { ipc, screen, onOpenTable, onOpenRoutine, onOpenDiagram };
 }
 
 describe("SchemaTree", () => {
@@ -149,7 +155,12 @@ describe("SchemaTree", () => {
           <button type="button" onClick={() => setTyped(`${typed}x`)}>
             Type
           </button>
-          <SchemaTree connectionId="c1" onOpenTable={() => typed} onOpenRoutine={() => {}} />
+          <SchemaTree
+            connectionId="c1"
+            onOpenTable={() => typed}
+            onOpenRoutine={() => {}}
+            onOpenDiagram={null}
+          />
         </div>
       );
     }

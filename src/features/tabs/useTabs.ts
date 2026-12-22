@@ -6,6 +6,7 @@ import {
   activateTab,
   adoptSql,
   closeTab,
+  openDiagramTab,
   openRoutineTab,
   openSqlTab,
   openTableTab,
@@ -176,6 +177,8 @@ export function useTabs() {
         connectionId,
         openRoutineTab(byConnection[connectionId], crypto.randomUUID(), schema, name, args),
       ),
+    openDiagram: (connectionId: string, schema: string) =>
+      write(connectionId, openDiagramTab(byConnection[connectionId], crypto.randomUUID(), schema)),
     close: (connectionId: string, id: string) =>
       change(connectionId, (state) => closeTab(state, id)),
     activate: (connectionId: string, id: string) =>

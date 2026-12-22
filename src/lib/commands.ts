@@ -106,6 +106,11 @@ export function schemaTree(connectionId: string) {
   return invoke("schema_tree", { connection_id: connectionId });
 }
 
+/** A schema's tables and the foreign keys that join them. PostgreSQL only. */
+export function schemaDiagram(connectionId: string, schema: string) {
+  return invoke("schema_diagram", { connection_id: connectionId, schema });
+}
+
 export function tableColumns(connectionId: string, schema: string, table: string) {
   return invoke("table_columns", { connection_id: connectionId, schema, table });
 }

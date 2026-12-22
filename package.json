@@ -13,6 +13,7 @@
     "fmt": "vp fmt"
   },
   "dependencies": {
+    "@dagrejs/dagre": "^3.1.5",
     "@tanstack/react-query": "^5.108.7",
     "lucide-react": "^1.90.0",
     "monaco-editor": "^0.58.0",

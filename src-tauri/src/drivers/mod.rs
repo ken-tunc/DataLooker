@@ -203,6 +203,51 @@ pub struct Column {
     pub comment: Option<String>,
 }
 
+/// The tables of one schema and the foreign keys that join them, with the
+/// tables of other schemas those keys reach.
+#[derive(Debug, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings/")]
+pub struct SchemaDiagram {
+    pub tables: Vec<DiagramTable>,
+    /// Both ends of each are in `tables`.
+    pub foreign_keys: Vec<ForeignKey>,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings/")]
+pub struct DiagramTable {
+    pub schema: String,
+    pub name: String,
+    pub columns: Vec<DiagramColumn>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings/")]
+pub struct DiagramColumn {
+    pub name: String,
+    pub data_type: String,
+    pub nullable: bool,
+    pub primary_key: bool,
+}
+
+/// `from` holds the reference and `to` is what it names. The two lists of
+/// columns pair up in order.
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings/")]
+pub struct ForeignKey {
+    pub name: String,
+    pub from_schema: String,
+    pub from_table: String,
+    pub from_columns: Vec<String>,
+    pub to_schema: String,
+    pub to_table: String,
+    pub to_columns: Vec<String>,
+    /// A row may name nothing, since a column of the key may be null.
+    pub optional: bool,
+    /// No two rows name the same one, since the key's columns are unique.
+    pub one_to_one: bool,
+}
+
 /// An index of a table, as the tree lists it under the table.
 #[derive(Debug, Serialize, TS)]
 #[ts(export, export_to = "../../src/bindings/")]

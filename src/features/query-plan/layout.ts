@@ -1,3 +1,4 @@
+import { type Size, type View, ZOOM } from "../../lib/panZoom";
 import type { PlanNode } from "./plan";
 
 /** A node's box, in the graph's own units. */
@@ -76,44 +77,14 @@ export function flowed(node: PlanNode): number {
   return node.actual ? node.actual.rows * node.actual.loops : node.estimatedRows;
 }
 
-/** How the graph is shown: moved by `x`, `y` and then scaled by `k`. */
-export type View = { x: number; y: number; k: number };
-
-export const ZOOM = { min: 0.2, max: 2 };
-
-/** Scaled about `at`, a point in the viewport, so what is under the pointer stays there. */
-export function zoomAt(view: View, factor: number, at: { x: number; y: number }): View {
-  const k = Math.min(ZOOM.max, Math.max(ZOOM.min, view.k * factor));
-  const kept = k / view.k;
-  return { k, x: at.x - (at.x - view.x) * kept, y: at.y - (at.y - view.y) * kept };
-}
-
 /**
  * The whole width in view, no larger than life, centred across and held to
  * the top: a deep plan is read downwards, as the table reads it.
  */
-export function fit(
-  graph: { width: number; height: number },
-  viewport: { width: number; height: number },
-): View {
+export function fit(graph: Size, viewport: Size): View {
   const margin = 16;
   const k = Math.min(1, Math.max(ZOOM.min, (viewport.width - margin * 2) / graph.width));
   return { k, x: (viewport.width - graph.width * k) / 2, y: margin };
-}
-
-/** Moved just enough to bring a box inside the viewport, or not at all. */
-export function reveal(view: View, spot: Spot, viewport: { width: number; height: number }): View {
-  const margin = 24;
-  const left = view.x + spot.x * view.k;
-  const top = view.y + spot.y * view.k;
-  const right = left + BOX.width * view.k;
-  const bottom = top + BOX.height * view.k;
-  let { x, y } = view;
-  if (left < margin) x += margin - left;
-  else if (right > viewport.width - margin) x -= right - (viewport.width - margin);
-  if (top < margin) y += margin - top;
-  else if (bottom > viewport.height - margin) y -= bottom - (viewport.height - margin);
-  return { ...view, x, y };
 }
 
 if (import.meta.vitest) {
@@ -188,21 +159,7 @@ if (import.meta.vitest) {
     });
   });
 
-  describe("the view", () => {
-    it("keeps the point under the pointer where it was when zooming", () => {
-      const view = zoomAt({ x: 10, y: 20, k: 1 }, 2, { x: 110, y: 120 });
-
-      expect(view).toEqual({ k: 2, x: -90, y: -80 });
-      // The graph's point (100, 100) was at (110, 120), and still is.
-      expect(view.x + 100 * view.k).toBe(110);
-      expect(view.y + 100 * view.k).toBe(120);
-    });
-
-    it("stops zooming at its bounds", () => {
-      expect(zoomAt({ x: 0, y: 0, k: 1.5 }, 4, { x: 0, y: 0 }).k).toBe(ZOOM.max);
-      expect(zoomAt({ x: 0, y: 0, k: 0.3 }, 0.1, { x: 0, y: 0 }).k).toBe(ZOOM.min);
-    });
-
+  describe("fit", () => {
     it("fits the width without enlarging a small plan", () => {
       expect(fit({ width: 200, height: 100 }, { width: 632, height: 400 })).toEqual({
         k: 1,
@@ -210,18 +167,6 @@ if (import.meta.vitest) {
         y: 16,
       });
       expect(fit({ width: 1200, height: 100 }, { width: 632, height: 400 }).k).toBe(0.5);
-    });
-
-    it("moves only as far as it takes to show a box", () => {
-      const viewport = { width: 600, height: 400 };
-      const shown = { x: 0, y: 0, k: 1 };
-
-      expect(reveal(shown, { x: 100, y: 100, depth: 1 }, viewport)).toEqual(shown);
-      expect(reveal(shown, { x: 500, y: 500, depth: 4 }, viewport)).toEqual({
-        k: 1,
-        x: 600 - 24 - (500 + BOX.width),
-        y: 400 - 24 - (500 + BOX.height),
-      });
     });
   });
 }

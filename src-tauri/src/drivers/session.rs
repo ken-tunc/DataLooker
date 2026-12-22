@@ -9,8 +9,8 @@ use crate::db::connection::{self, DriverConfig};
 use crate::drivers::bigquery::{BigQuerySession, Estimate};
 use crate::drivers::postgres::{Edits, Plan, PostgresSession};
 use crate::drivers::{
-    Column, Index, Preview, QueryPlan, QueryResult, Risk, SchemaTree, TableDefinition, TablePage,
-    TableShape, TransactionState,
+    Column, Index, Preview, QueryPlan, QueryResult, Risk, SchemaDiagram, SchemaTree,
+    TableDefinition, TablePage, TableShape, TransactionState,
 };
 use crate::error::AppError;
 use crate::secrets::SecretStore;
@@ -131,6 +131,13 @@ impl Session {
         match self {
             Session::Postgres(session) => session.schema_tree().await,
             Session::BigQuery(session) => session.schema_tree().await,
+        }
+    }
+
+    pub async fn schema_diagram(&self, schema: &str) -> Result<SchemaDiagram, AppError> {
+        match self {
+            Session::Postgres(session) => session.schema_diagram(schema).await,
+            Session::BigQuery(_) => Err(not_yet("draw a dataset's keys")),
         }
     }
 
