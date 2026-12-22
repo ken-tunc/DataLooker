@@ -20,8 +20,9 @@ export function gridRelations(
     theirs: string[],
     schema: string,
     table: string,
+    period: boolean,
   ): Lead[] {
-    const filter = matching(row, columns, mine, theirs);
+    const filter = matching(row, columns, mine, theirs, period);
     if (filter === null) return [];
     return [
       {
@@ -49,13 +50,13 @@ export function gridRelations(
         keys.foreign_keys
           .filter((key) => key.from_columns.includes(column))
           .flatMap((key) =>
-            lead(row, key.from_columns, key.to_columns, key.to_schema, key.to_table),
+            lead(row, key.from_columns, key.to_columns, key.to_schema, key.to_table, key.period),
           ),
       ),
     referencing: (row) =>
       distinct(
         keys.referenced_by.flatMap((key) =>
-          lead(row, key.to_columns, key.from_columns, key.from_schema, key.from_table),
+          lead(row, key.to_columns, key.from_columns, key.from_schema, key.from_table, key.period),
         ),
       ),
   };
@@ -82,13 +83,15 @@ function distinct(leads: Lead[]): Related[] {
 /**
  * A WHERE expression for the rows whose `theirs` hold what the row's `mine`
  * do. Null when one of them is NULL or not there: such a row names nothing,
- * and nothing can name it.
+ * and nothing can name it. The last pair of a key over a `period` are ranges,
+ * and the rows whose range overlaps the row's are the ones the key ties it to.
  */
 function matching(
   row: readonly unknown[],
   columns: readonly QueryColumn[],
   mine: string[],
   theirs: string[],
+  period: boolean,
 ): string | null {
   const conditions: string[] = [];
   for (const [index, name] of mine.entries()) {
@@ -96,7 +99,10 @@ function matching(
     const value = row[at];
     const other = theirs[index];
     if (value === null || value === undefined || other === undefined) return null;
-    conditions.push(`${identifier(other)} = ${comparable(value, columns[at]?.type_name ?? "")}`);
+    const operator = period && index === mine.length - 1 ? "&&" : "=";
+    conditions.push(
+      `${identifier(other)} ${operator} ${comparable(value, columns[at]?.type_name ?? "")}`,
+    );
   }
   return conditions.join(" AND ");
 }
@@ -138,6 +144,7 @@ if (import.meta.vitest) {
     to_columns: to[1],
     optional: false,
     one_to_one: false,
+    period: false,
   });
   const columns = [column("id"), column("customer"), column("region", "TEXT")];
   const customer = key(["orders", ["customer"]], ["customers", ["id"]]);
@@ -187,6 +194,26 @@ if (import.meta.vitest) {
           opened({ foreign_keys: [place] }, (r) => r.referenced([1, 42, "o'x"], from)),
         ).toEqual([`places WHERE "area" = 'o''x' AND "owner" = 42`]);
       }
+    });
+
+    it("filters a key's period by overlap, from either end", () => {
+      const booked = {
+        ...key(["bookings", ["room", "during"]], ["rooms", ["id", "valid"]]),
+        period: true,
+      };
+      const march = "[2025-03-01,2025-04-01)";
+      expect(
+        opened({ foreign_keys: [booked] }, (r) => r.referenced([7, march], "room"), [
+          column("room"),
+          column("during", "daterange"),
+        ]),
+      ).toEqual([`rooms WHERE "id" = 7 AND "valid" && '${march}'`]);
+      expect(
+        opened({ referenced_by: [booked] }, (r) => r.referencing([7, march]), [
+          column("id"),
+          column("valid", "daterange"),
+        ]),
+      ).toEqual([`bookings WHERE "room" = 7 AND "during" && '${march}'`]);
     });
 
     it("leads nowhere from a NULL, or from a cell a new row has not filled", () => {

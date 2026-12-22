@@ -13,4 +13,9 @@ optional: boolean,
 /**
  * No two rows name the same one, since the key's columns are unique.
  */
-one_to_one: boolean, };
+one_to_one: boolean, 
+/**
+ * The last pair of columns are ranges that overlap rather than equal each
+ * other: PostgreSQL 18's `PERIOD`.
+ */
+period: boolean, };

@@ -328,6 +328,7 @@ if (import.meta.vitest) {
     to_columns: ["id"],
     optional: false,
     one_to_one: false,
+    period: false,
   });
   const boxOf = (placed: Layout, name: string) =>
     placed.tables.find((each) => each.table.name === name)!.box;

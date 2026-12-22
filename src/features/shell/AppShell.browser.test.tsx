@@ -223,6 +223,7 @@ describe("AppShell", () => {
       to_columns: ["id"],
       optional: false,
       one_to_one: false,
+      period: false,
     };
     const column = (name: string) => ({ name, type_name: "INT8", instant: false });
     const rows = (columns: string[], cells: number[]) => ({
