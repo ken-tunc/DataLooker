@@ -1,12 +1,12 @@
-import { type KeyboardEvent, useState } from "react";
+import { type KeyboardEvent, useEffect, useEffectEvent, useState } from "react";
 import type { QueryResult } from "../../bindings/QueryResult";
-import type { Sort } from "../../bindings/Sort";
 import { useToast } from "../../components/useToast";
 import { saveTextFile } from "../../lib/commands";
 import { describeError } from "../../lib/invoke";
 import { useDriver, useTimeZone } from "../connections/hooks";
+import type { ColumnSort } from "./arrange";
 import { CellPeek } from "./CellPeek";
-import { formatCell, formatCellInFull, inTimeZone } from "./cell";
+import { formatCell, formatCellInFull, rowsInTimeZone } from "./cell";
 import { useColumnWidths } from "./columnWidths";
 import {
   type Block,
@@ -25,11 +25,25 @@ import { type Bounds, type Cell, sameCell, useGridSelection } from "./selection"
 
 type CopyFormat = "tsv" | "headers" | "markdown" | "json" | "insert";
 
+/** The rows of `result` a reader has sorted or searched, and in which order. */
+export type Arrangement = {
+  /** Another whenever the rows are others or in another order. */
+  key: string;
+  /** Every row, as the connection's zone reads it. */
+  all: unknown[][];
+  /** Those shown. */
+  rows: unknown[][];
+  /** What was searched for, in lower case; empty for nothing. */
+  find: string;
+};
+
 type Props = {
   result: QueryResult;
   /** Set together: a grid whose columns sort says so in its headers. */
-  sort?: Sort | null;
-  onSortColumn?: (column: string) => void;
+  sort?: ColumnSort | null;
+  onSortColumn?: (column: number) => void;
+  /** Not with `editing`, which names a row by its place in `result`. */
+  arrangement?: Arrangement;
   editing?: GridEditing;
   /** Told which row holds the selected cell, for whatever acts on a row. */
   onSelectRow?: (row: number | null) => void;
@@ -45,6 +59,7 @@ export function ResultGrid({
   result,
   sort,
   onSortColumn,
+  arrangement,
   editing,
   onSelectRow,
   connectionId,
@@ -62,16 +77,24 @@ export function ResultGrid({
 
   // Everything the grid shows, measures and copies is the rows as the zone
   // reads them. A pending edit is shown as it was typed.
-  const rows = result.rows.map((row) =>
-    row.map((cell, column) =>
-      result.columns[column]?.instant ? inTimeZone(cell, timeZone) : cell,
-    ),
-  );
+  const all = arrangement?.all ?? rowsInTimeZone(result, timeZone);
+  const rows = arrangement?.rows ?? all;
+  const order = arrangement?.key ?? "";
   const last = { row: rows.length - 1, column: result.columns.length - 1 };
 
-  const selection = useGridSelection(onSelectRow);
-  const peek = useCellPeek(result);
-  const { widths, startResize, reset } = useColumnWidths(result.columns, rows);
+  const selection = useGridSelection(order, onSelectRow);
+  const peek = useCellPeek(result, order);
+  const { widths, startResize, reset } = useColumnWidths(
+    result.columns,
+    // Not the rows shown, or the columns would move under each letter typed.
+    all,
+  );
+
+  // From the top: how far the reader had scrolled says nothing in another order.
+  const toTop = useEffectEvent(() => {
+    scroller?.scrollTo({ top: 0 });
+  });
+  useEffect(() => toTop(), [order]);
 
   function valueAt({ row, column }: Cell): unknown {
     const pending = editing?.pendingValue(row, result.columns[column]?.name ?? "");
@@ -117,16 +140,18 @@ export function ResultGrid({
   }
 
   async function save(extension: "csv" | "json") {
-    const all = blockOf(null);
+    const saved = blockOf(null);
     try {
       const file = await saveTextFile(
         fileName,
         extension,
-        extension === "csv" ? toCsv(all) : toJson(all),
+        extension === "csv" ? toCsv(saved) : toJson(saved),
       );
       if (file === null) return;
-      const count = `${all.rows.length} ${all.rows.length === 1 ? "row" : "rows"}`;
-      if (result.truncated) {
+      const count = `${saved.rows.length} ${saved.rows.length === 1 ? "row" : "rows"}`;
+      if (arrangement && arrangement.find !== "") {
+        show(`Saved ${count} to ${file} — only those the search finds.`, "info");
+      } else if (result.truncated) {
         show(`Saved ${count} to ${file} — only the rows shown, not all there are.`, "info");
       } else {
         show(`Saved ${count} to ${file}.`, "success");
@@ -213,6 +238,7 @@ export function ResultGrid({
             selection={selection}
             peek={peek}
             editing={editing}
+            find={arrangement?.find ?? ""}
             onMenu={openMenu}
           />
         </div>

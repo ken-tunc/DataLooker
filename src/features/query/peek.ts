@@ -10,22 +10,23 @@ const PEEK_GRACE_MS = 150;
 /**
  * The cell shown in full and its place on the screen. The text is read from
  * the cell at each render, so an edit shows in the view; the result it was
- * opened on retires it when the rows are replaced.
+ * opened on retires it when the rows are replaced, and `order` when they are
+ * put in another.
  */
-type Peek = { cell: Cell; anchor: DOMRect; result: QueryResult };
+type Peek = { cell: Cell; anchor: DOMRect; result: QueryResult; order: string };
 
 export type CellPeekState = ReturnType<typeof useCellPeek>;
 
 /** Which cell of `result` is shown in full, if any. */
-export function useCellPeek(result: QueryResult) {
+export function useCellPeek(result: QueryResult, order: string) {
   const [peek, setPeek] = useState<Peek | null>(null);
   const closing = useRef<number | undefined>(undefined);
   const id = useId();
-  const shown = peek?.result === result ? peek : null;
+  const shown = peek?.result === result && peek.order === order ? peek : null;
 
   function open(cell: Cell, anchor: DOMRect) {
     window.clearTimeout(closing.current);
-    setPeek({ cell, anchor, result });
+    setPeek({ cell, anchor, result, order });
   }
 
   /** Delayed, so that the pointer can move from the cell onto the full view. */

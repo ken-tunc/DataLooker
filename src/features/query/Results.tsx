@@ -2,8 +2,8 @@ import { useState } from "react";
 import { EmptyState } from "../../components/EmptyState";
 import { describeError } from "../../lib/invoke";
 import type { Ran } from "./hooks";
-import { ResultGrid } from "./ResultGrid";
 import { changed, said } from "./said";
+import { StatementRows } from "./StatementRows";
 
 const SUMMARY = "summary";
 
@@ -20,7 +20,7 @@ export function Results({ ran, connectionId }: { ran: Ran; connectionId: string 
     const result = results[0];
     if (!result) return <EmptyState>Run a query to see its rows.</EmptyState>;
     if (result.columns.length > 0) {
-      return <ResultGrid result={result} connectionId={connectionId} />;
+      return <StatementRows result={result} connectionId={connectionId} />;
     }
     return <EmptyState>{changed(result)}.</EmptyState>;
   }
@@ -53,8 +53,8 @@ export function Results({ ran, connectionId }: { ran: Ran; connectionId: string 
       </div>
       <div role="tabpanel" className="min-h-0 flex-1">
         {showing ? (
-          // Keyed, so a grid's selection and scroll are not carried to another's rows.
-          <ResultGrid key={shown} result={showing} connectionId={connectionId} />
+          // Keyed, so a grid's selection, sort and search are not carried to another's rows.
+          <StatementRows key={shown} result={showing} connectionId={connectionId} />
         ) : (
           <Summary ran={ran} />
         )}

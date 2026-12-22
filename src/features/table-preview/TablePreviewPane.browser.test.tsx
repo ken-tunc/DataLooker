@@ -101,6 +101,19 @@ describe("TablePreviewPane", () => {
     await expect.element(screen.getByText("2 rows on page 1")).toBeVisible();
   });
 
+  it("asks the server for another order by the column's name, and says which it has", async () => {
+    const { screen, onView } = await preview({}, { sort: { column: "name", descending: false } });
+    const header = (name: RegExp) => screen.getByRole("columnheader", { name });
+
+    await expect.element(header(/^name/)).toHaveAttribute("aria-sort", "ascending");
+    await expect.element(header(/^id/)).not.toHaveAttribute("aria-sort");
+
+    await header(/^name/).getByRole("button").click();
+    expect(onView).toHaveBeenLastCalledWith({ sort: { column: "name", descending: true } });
+    await header(/^id/).getByRole("button").click();
+    expect(onView).toHaveBeenLastCalledWith({ sort: { column: "id", descending: false } });
+  });
+
   it("reads the page once, with the versions an edit needs", async () => {
     const { ipc } = await preview();
 
