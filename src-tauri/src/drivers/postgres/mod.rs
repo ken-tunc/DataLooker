@@ -10,6 +10,7 @@ mod schema;
 #[cfg(test)]
 pub(crate) mod testing;
 mod transaction;
+mod trial;
 mod value;
 
 use std::time::{Duration, Instant};
@@ -24,7 +25,7 @@ pub use crate::drivers::postgres::explain::statement as explain_statement;
 pub use crate::drivers::postgres::risks::risks;
 use crate::drivers::{
     Column, DriverError, Index, Preview, QueryPlan, QueryResult, SchemaDiagram, SchemaTree,
-    TableDefinition, TableKeys, TablePage, TableShape, TransactionState,
+    TableDefinition, TableKeys, TablePage, TableShape, TransactionState, Trial,
 };
 use crate::error::AppError;
 
@@ -150,6 +151,17 @@ impl PostgresSession {
             })
         })
         .await
+    }
+
+    /// On the reader's session, so a name in `sql` means what it will mean when
+    /// they run it.
+    pub async fn try_change(
+        &self,
+        sql: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Trial, AppError> {
+        self.with_connection(cancel, async |conn| trial::trial(conn, sql).await)
+            .await
     }
 
     pub async fn preview(

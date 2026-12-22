@@ -2,6 +2,7 @@
 
 /**
  * An agent's statement still ran against the reader's database. A handoff did
- * not run: an agent gave it to the reader, whose run of it is their own.
+ * not run: an agent gave it to the reader, whose run of it is their own. A
+ * trial is the reader's, ran and was rolled back.
  */
-export type Source = "reader" | "agent" | "handoff";
+export type Source = "reader" | "agent" | "handoff" | "trial";

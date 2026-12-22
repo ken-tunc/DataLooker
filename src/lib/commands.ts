@@ -48,6 +48,11 @@ export function explainQuery(connectionId: string, sql: string, analyze: boolean
   });
 }
 
+/** Carries `sql` out and rolls it back, for the rows it would change. */
+export function tryChange(connectionId: string, sql: string, queryId: string) {
+  return invoke("try_change", { connection_id: connectionId, sql, query_id: queryId });
+}
+
 /** Of the reader's session, as the last statement on it left it. */
 export function transactionState(connectionId: string) {
   return invoke("transaction_state", { connection_id: connectionId });

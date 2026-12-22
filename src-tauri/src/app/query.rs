@@ -6,7 +6,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::app::App;
 use crate::drivers::session::Whose;
-use crate::drivers::{QueryPlan, QueryResult, TransactionState};
+use crate::drivers::{QueryPlan, QueryResult, TransactionState, Trial};
 use crate::error::AppError;
 
 /// Every row: a result cut short cannot be told from a whole one at a glance,
@@ -74,6 +74,36 @@ impl App {
             // `EXPLAIN` answers with one row.
             result.as_ref().map(|_| 1),
             crate::db::history::Source::Reader,
+        )
+        .await;
+        result
+    }
+
+    /// Carries `sql` out and rolls it back, to show the reader what it would
+    /// change. Only the window asks: it takes locks, so an agent may not.
+    pub async fn try_change(
+        &self,
+        connection_id: &str,
+        sql: &str,
+        query_id: &str,
+    ) -> Result<Trial, AppError> {
+        let cancel = self.queries.register(query_id)?;
+        let _registration = Registration {
+            registry: &self.queries,
+            query_id,
+        };
+        let session = self.session(connection_id).await?;
+
+        let started = Instant::now();
+        let result = session.try_change(sql, &cancel).await;
+        self.record_run(
+            connection_id,
+            sql,
+            started.elapsed(),
+            result
+                .as_ref()
+                .map(|trial| trial.inserted + trial.updated + trial.deleted),
+            crate::db::history::Source::Trial,
         )
         .await;
         result
@@ -200,6 +230,7 @@ mod tests {
 #[cfg(test)]
 mod live {
     use crate::app::tests::app_reaching_postgres;
+    use crate::db::history::Source;
     use crate::drivers::TransactionState;
 
     #[tokio::test(flavor = "multi_thread")]
@@ -231,5 +262,34 @@ mod live {
 
         app.execute_query(&id, "COMMIT", "q2").await.unwrap();
         assert_eq!(app.transaction_state(&id), TransactionState::Idle);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_trial_sees_the_readers_tables_and_is_logged_as_one() {
+        let Some((app, id)) = app_reaching_postgres().await else {
+            return;
+        };
+        for sql in [
+            "CREATE TEMPORARY TABLE theirs (n int)",
+            "INSERT INTO theirs VALUES (1), (2)",
+        ] {
+            app.execute_query(&id, sql, "q1").await.unwrap();
+        }
+
+        let trial = app
+            .try_change(&id, "DELETE FROM theirs", "q2")
+            .await
+            .unwrap();
+        assert_eq!(trial.deleted, 2);
+
+        let left = app
+            .execute_query(&id, "SELECT n FROM theirs", "q3")
+            .await
+            .unwrap();
+        assert_eq!(left.rows.len(), 2);
+        let logged = app.query_history(&id).await.unwrap().remove(1);
+        assert_eq!(logged.sql, "DELETE FROM theirs");
+        assert_eq!(logged.source, Source::Trial);
+        assert_eq!(logged.row_count, Some(2));
     }
 }
