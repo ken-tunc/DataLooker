@@ -165,6 +165,12 @@ A statement an agent may not run is handed to the reader instead: it opens in a 
 runs, if at all, on the reader's session by the reader's hand, so read-only holds without
 the reader copying between the agent and the editor.
 
+An agent runs the reader's templates by name, so a figure the reader has defined is not
+guessed at again. Every template is offered, since one belongs to no connection. Filling the
+blanks is Rust's alone, for the window too: what is a blank and how a value is quoted
+differ by driver, and a second copy would drift. Templates are two tools rather than one tool
+each, because the blanks depend on the connection.
+
 ## Processes
 
 A connection's command, `go install`, and the lookup of a language server all go through

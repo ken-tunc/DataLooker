@@ -1,4 +1,5 @@
 import type { PreviewRequest } from "../bindings/PreviewRequest";
+import type { FillTemplateArgs } from "../bindings/FillTemplateArgs";
 import type { SaveConnectionInput } from "../bindings/SaveConnectionInput";
 import type { SavedTabs } from "../bindings/SavedTabs";
 import type { SaveTemplateInput } from "../bindings/SaveTemplateInput";
@@ -99,6 +100,11 @@ export function saveTemplate(input: SaveTemplateInput) {
 
 export function deleteTemplate(templateId: string) {
   return invoke("delete_template", { template_id: templateId });
+}
+
+/** Writes the values into the template's blanks. Nothing runs. */
+export function fillTemplate(args: FillTemplateArgs) {
+  return invoke("fill_template", args);
 }
 
 /** Schemas and their tables, without columns. */

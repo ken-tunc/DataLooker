@@ -23,6 +23,7 @@ use tauri::{AppHandle, Emitter, State, WebviewWindow};
 use ts_rs::TS;
 
 use crate::app::agents::AgentAccess;
+use crate::app::blanks::{Filled, Values};
 use crate::app::completion::Completion;
 use crate::app::connections::SaveConnectionInput;
 use crate::app::edit::TableEdits;
@@ -31,13 +32,12 @@ use crate::app::preview::{PreviewCost, PreviewRequest};
 use crate::app::statements::StatementSpan;
 use crate::app::syntax::SyntaxError;
 use crate::app::tabs::SaveTabsInput;
-use crate::app::templates::SaveTemplateInput;
+use crate::app::templates::{QueryTemplate, SaveTemplateInput};
 use crate::app::App;
 use crate::commands::files::SaveTextFileArgs;
 use crate::db::connection::ConnectionRecord;
 use crate::db::history::HistoryEntry;
 use crate::db::tabs::SavedTabs;
-use crate::db::template::QueryTemplate;
 use crate::drivers::bigquery::Estimate;
 use crate::drivers::{
     Column, Index, QueryPlan, QueryResult, Risk, SchemaDiagram, SchemaTree, TableDefinition,
@@ -133,6 +133,7 @@ commands! {
     template::list_templates() -> Vec<QueryTemplate>;
     template::save_template(SaveTemplateInput) -> String;
     template::delete_template(TemplateArgs) -> ();
+    template::fill_template(FillTemplateArgs) -> Filled;
     schema::schema_tree(ConnectionArgs) -> SchemaTree;
     schema::schema_diagram(SchemaArgs) -> SchemaDiagram;
     schema::table_columns(TableArgs) -> Vec<Column>;
@@ -169,6 +170,15 @@ pub struct ConnectionArgs {
 #[ts(export, export_to = "../../src/bindings/")]
 pub struct TemplateArgs {
     pub template_id: String,
+}
+
+/// `values` is by the blank's name, without the `@`.
+#[derive(Debug, Deserialize, TS)]
+#[ts(export, export_to = "../../src/bindings/")]
+pub struct FillTemplateArgs {
+    pub connection_id: String,
+    pub template_id: String,
+    pub values: Values,
 }
 
 /// Every connection, in the order the rail is to show them.

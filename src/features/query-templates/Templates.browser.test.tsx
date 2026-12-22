@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import type { ConnectionRecord } from "../../bindings/ConnectionRecord";
+import type { Filled } from "../../bindings/Filled";
+import type { FillTemplateArgs } from "../../bindings/FillTemplateArgs";
 import type { QueryTemplate } from "../../bindings/QueryTemplate";
 import { type Replies, renderApp, stubIpc } from "../../test/harness";
 import { AppShell } from "../shell/AppShell";
@@ -28,9 +30,26 @@ const ordersOf: QueryTemplate = {
   id: "t1",
   name: "Orders of a customer",
   sql: "SELECT * FROM orders WHERE customer_id = @id AND note = @note -- @id",
+  blanks: { postgres: ["id", "note"], bigquery: ["id", "note"] },
 };
 
-const everything: QueryTemplate = { id: "t2", name: "Every order", sql: "SELECT * FROM orders" };
+const everything: QueryTemplate = {
+  id: "t2",
+  name: "Every order",
+  sql: "SELECT * FROM orders",
+  blanks: { postgres: [], bigquery: [] },
+};
+
+/** Says what it was given: how a value is written is the backend's, and tested there. */
+function fillTemplate({ values }: FillTemplateArgs): Filled {
+  const given = Object.entries(values).map(
+    ([name, value]) => `${name}=${value?.type}:${value?.text}`,
+  );
+  return {
+    sql: `-- ${given.join(" ")}`,
+    invalid: values.id?.text === "forty-two" ? { id: "Not a number" } : {},
+  };
+}
 
 async function shell(replies: Replies = {}) {
   const ipc = stubIpc({
@@ -40,6 +59,7 @@ async function shell(replies: Replies = {}) {
     schema_tree: { schemas: [] },
     check_syntax: [],
     list_templates: [ordersOf, everything],
+    fill_template: fillTemplate,
     ...replies,
   });
   const screen = await renderApp(
@@ -64,7 +84,7 @@ async function shell(replies: Replies = {}) {
 
 describe("query templates", () => {
   it("asks for each blank and opens what they make in a tab named after the template", async () => {
-    const { screen, titles, statements } = await shell();
+    const { ipc, screen, titles, statements } = await shell();
 
     await userEvent.keyboard("{Meta>}j{/Meta}");
     await screen.getByRole("option", { name: /Orders of a customer/ }).click();
@@ -73,12 +93,12 @@ describe("query templates", () => {
     await dialog.getByRole("combobox", { name: "Type of @id" }).selectOptions("Number");
     await dialog.getByRole("textbox", { name: "@id" }).fill("42");
     await dialog.getByRole("textbox", { name: "@note" }).fill("it's");
+    await expect.element(dialog.getByText("-- id=number:42 note=text:it's")).toBeVisible();
     await dialog.getByRole("button", { name: "Open in a new tab" }).click();
 
     await expect.poll(titles).toEqual(["Query 1", "Orders of a customer"]);
-    await expect
-      .poll(statements)
-      .toContain("SELECT * FROM orders WHERE customer_id = 42 AND note = 'it''s' -- @id");
+    await expect.poll(statements).toContain("-- id=number:42 note=text:it's");
+    expect(ipc.sent("fill_template")).toMatchObject({ connection_id: "c1", template_id: "t1" });
   });
 
   it("keeps the dialog open over a value that cannot be written in", async () => {
@@ -89,6 +109,7 @@ describe("query templates", () => {
     const dialog = screen.getByRole("dialog");
     await dialog.getByRole("combobox", { name: "Type of @id" }).selectOptions("Number");
     await dialog.getByRole("textbox", { name: "@id" }).fill("forty-two");
+    expect(dialog.getByText("Not a number").query()).toBeNull();
     await dialog.getByRole("button", { name: "Open in a new tab" }).click();
 
     await expect.element(dialog.getByText("Not a number")).toBeVisible();

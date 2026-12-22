@@ -4,7 +4,6 @@ import { describeError } from "../../lib/invoke";
 import { useDriver } from "../connections/hooks";
 import { oneLine } from "../query-history/history";
 import { useTemplates } from "./hooks";
-import { variablesIn } from "./variables";
 
 type Props = {
   connectionId: string;
@@ -28,7 +27,7 @@ export function TemplatePalette({ connectionId, onOpenQuery, onFill, onManage, o
   const driver = useDriver(connectionId);
 
   function choose(template: QueryTemplate) {
-    if (driver && variablesIn(template.sql, driver).length > 0) onFill(template);
+    if (driver && template.blanks[driver].length > 0) onFill(template);
     else onOpenQuery(template.name, template.sql);
   }
 

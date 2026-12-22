@@ -1,9 +1,11 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import type { BlankValue } from "../../bindings/BlankValue";
 import type { QueryTemplate } from "../../bindings/QueryTemplate";
+import type { ValueType } from "../../bindings/ValueType";
 import { SqlText } from "../../components/SqlText";
-import type { DriverKind } from "../connections/driver";
+import { describeError } from "../../lib/invoke";
 import { useDriver } from "../connections/hooks";
-import { filledIn, invalid, type Value, type ValueType, variablesIn } from "./variables";
+import { useFilledTemplate, useFillTemplate } from "./hooks";
 
 const TYPES: { type: ValueType; label: string }[] = [
   { type: "text", label: "Text" },
@@ -13,7 +15,7 @@ const TYPES: { type: ValueType; label: string }[] = [
   { type: "raw", label: "SQL" },
 ];
 
-const BLANK: Value = { type: "text", text: "" };
+const BLANK: BlankValue = { type: "text", text: "" };
 
 type Props = {
   connectionId: string;
@@ -31,20 +33,26 @@ export function FillTemplateDialog({ connectionId, template, onFill, onClose }: 
   const driver = useDriver(connectionId);
   // The palette this is opened from has read the connections already.
   return driver ? (
-    <Blanks driver={driver} template={template} onFill={onFill} onClose={onClose} />
+    <Blanks
+      connectionId={connectionId}
+      template={template}
+      names={template.blanks[driver]}
+      onFill={onFill}
+      onClose={onClose}
+    />
   ) : null;
 }
 
 function Blanks({
-  driver,
+  connectionId,
   template,
+  names,
   onFill,
   onClose,
-}: Omit<Props, "connectionId"> & { driver: DriverKind }) {
+}: Props & { names: readonly string[] }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const fieldId = useId();
-  const names = variablesIn(template.sql, driver);
-  const [values, setValues] = useState<Record<string, Value>>({});
+  const [values, setValues] = useState<Record<string, BlankValue>>({});
   const [shown, setShown] = useState(false);
 
   useEffect(() => {
@@ -52,24 +60,30 @@ function Blanks({
   }, []);
 
   const valueOf = (name: string) => values[name] ?? BLANK;
-  const errors = Object.fromEntries(names.map((name) => [name, invalid(valueOf(name))]));
-  const filled = filledIn(
-    template.sql,
-    driver,
-    Object.fromEntries(names.map((n) => [n, valueOf(n)])),
-  );
+  const args = {
+    connection_id: connectionId,
+    template_id: template.id,
+    values: Object.fromEntries(names.map((name) => [name, valueOf(name)])),
+  };
+  const filled = useFilledTemplate(args);
+  const fill = useFillTemplate();
+  const failure = fill.error ?? filled.error;
 
-  function update(name: string, value: Value) {
+  function update(name: string, value: BlankValue) {
     setValues((current) => ({ ...current, [name]: value }));
   }
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    // Errors show once the reader has tried, not while a value is being typed.
-    setShown(true);
-    if (names.some((name) => errors[name])) return;
-    onFill(filled);
-    dialog.current?.close();
+    fill.mutate(args, {
+      onSuccess: ({ sql, invalid }) => {
+        // Errors show once the reader has tried, not while a value is being typed.
+        setShown(true);
+        if (Object.keys(invalid).length > 0) return;
+        onFill(sql);
+        dialog.current?.close();
+      },
+    });
   }
 
   return (
@@ -91,7 +105,7 @@ function Blanks({
             <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1">
               {names.map((name) => {
                 const value = valueOf(name);
-                const error = shown ? errors[name] : null;
+                const error = shown ? filled.data?.invalid[name] : null;
                 const id = `${fieldId}-${name}`;
                 return (
                   <div key={name} className="contents">
@@ -144,7 +158,14 @@ function Blanks({
               })}
             </div>
 
-            <SqlText className="mt-3 max-h-48 overflow-y-auto">{filled}</SqlText>
+            {filled.data && (
+              <SqlText className="mt-3 max-h-48 overflow-y-auto">{filled.data.sql}</SqlText>
+            )}
+            {failure && (
+              <div role="alert" className="alert alert-soft alert-error mt-2 text-sm">
+                <span>{describeError(failure)}</span>
+              </div>
+            )}
           </fieldset>
 
           <div className="modal-action">
@@ -155,7 +176,7 @@ function Blanks({
             >
               Cancel
             </button>
-            <button type="submit" className="btn btn-sm btn-primary">
+            <button type="submit" className="btn btn-sm btn-primary" disabled={fill.isPending}>
               Open in a new tab
             </button>
           </div>

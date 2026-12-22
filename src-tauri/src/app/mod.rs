@@ -1,5 +1,6 @@
 pub mod agent_queries;
 pub mod agents;
+pub mod blanks;
 pub mod completion;
 pub mod connections;
 pub mod edit;

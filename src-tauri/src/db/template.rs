@@ -1,25 +1,41 @@
-use serde::Serialize;
 use sqlx::{Row, SqlitePool};
-use ts_rs::TS;
 
 use crate::error::AppError;
 
-/// The statement is kept as written: finding its `@name` blanks and filling
-/// them in is the window's, which knows how each driver quotes a value.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[ts(export, export_to = "../../src/bindings/")]
-pub struct QueryTemplate {
+/// The statement is kept as written, its `@name` blanks unfilled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateRecord {
     pub id: String,
     pub name: String,
     pub sql: String,
 }
 
 /// By name, which is how the reader looks for one.
-pub async fn list(pool: &SqlitePool) -> Result<Vec<QueryTemplate>, AppError> {
+pub async fn list(pool: &SqlitePool) -> Result<Vec<TemplateRecord>, AppError> {
     let rows = sqlx::query("SELECT id, name, sql FROM query_templates ORDER BY name, id")
         .fetch_all(pool)
         .await?;
-    rows.iter().map(row_to_template).collect()
+    rows.iter().map(row_to_record).collect()
+}
+
+/// In any case, as a name is unique in any case.
+pub async fn find_by_name(
+    pool: &SqlitePool,
+    name: &str,
+) -> Result<Option<TemplateRecord>, AppError> {
+    let row = sqlx::query("SELECT id, name, sql FROM query_templates WHERE name = ?1")
+        .bind(name)
+        .fetch_optional(pool)
+        .await?;
+    row.as_ref().map(row_to_record).transpose()
+}
+
+pub async fn find_by_id(pool: &SqlitePool, id: &str) -> Result<Option<TemplateRecord>, AppError> {
+    let row = sqlx::query("SELECT id, name, sql FROM query_templates WHERE id = ?1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    row.as_ref().map(row_to_record).transpose()
 }
 
 pub async fn insert(pool: &SqlitePool, id: &str, name: &str, sql: &str) -> Result<(), AppError> {
@@ -62,8 +78,8 @@ fn named_twice(error: sqlx::Error, name: &str) -> AppError {
     }
 }
 
-fn row_to_template(row: &sqlx::sqlite::SqliteRow) -> Result<QueryTemplate, AppError> {
-    Ok(QueryTemplate {
+fn row_to_record(row: &sqlx::sqlite::SqliteRow) -> Result<TemplateRecord, AppError> {
+    Ok(TemplateRecord {
         id: row.try_get("id")?,
         name: row.try_get("name")?,
         sql: row.try_get("sql")?,
@@ -75,7 +91,7 @@ mod tests {
     use super::*;
     use crate::db::open_in_memory;
 
-    fn names(templates: &[QueryTemplate]) -> Vec<&str> {
+    fn names(templates: &[TemplateRecord]) -> Vec<&str> {
         templates.iter().map(|t| t.name.as_str()).collect()
     }
 
@@ -108,6 +124,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn finds_one_by_its_name_in_any_case() {
+        let pool = open_in_memory().await.unwrap();
+        insert(&pool, "a", "Orders", "SELECT 1").await.unwrap();
+
+        let found = find_by_name(&pool, "orders").await.unwrap();
+        assert_eq!(found.unwrap().id, "a");
+        assert_eq!(find_by_name(&pool, "order").await.unwrap(), None);
+    }
+
+    #[tokio::test]
     async fn updates_in_place() {
         let pool = open_in_memory().await.unwrap();
         insert(&pool, "a", "Orders", "SELECT 1").await.unwrap();
@@ -117,7 +143,7 @@ mod tests {
         let templates = list(&pool).await.unwrap();
         assert_eq!(
             templates,
-            [QueryTemplate {
+            [TemplateRecord {
                 id: "a".into(),
                 name: "orders".into(),
                 sql: "SELECT 2".into(),
