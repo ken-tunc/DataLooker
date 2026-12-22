@@ -240,10 +240,10 @@ impl Agent {
 
     #[tool(
         name = "list_connections",
-        description = "The databases this app is set up to reach. Every other tool takes one of these ids."
+        description = "The databases the reader has opened to agents. Every other tool takes one of these ids."
     )]
     async fn list_connections(&self) -> Result<Json<Vec<Connection>>, ErrorData> {
-        let records = self.app.list_connections().await.map_err(refused)?;
+        let records = self.app.agent_connections().await.map_err(refused)?;
         Ok(Json(records.into_iter().map(Connection::from).collect()))
     }
 
@@ -469,7 +469,7 @@ impl Agent {
         about.capabilities = ServerCapabilities::builder().enable_tools().build();
         about.server_info = who;
         about.instructions = Some(
-            "DataLooker reaches the databases its reader has set up. Start with \
+            "DataLooker reaches the databases its reader has opened to agents. Start with \
              list_connections; everything else takes one of those ids. You may \
              only read; a statement that writes is handed to the reader with \
              open_in_editor."
@@ -538,6 +538,7 @@ fn refused(e: AppError) -> ErrorData {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::connections::SaveConnectionInput;
     use crate::db::connection::ConnectionRecord;
 
     fn record(config: DriverConfig) -> ConnectionRecord {
@@ -548,6 +549,7 @@ mod tests {
             command: None,
             command_while_selected: false,
             production: false,
+            open_to_agents: false,
             time_zone: None,
             created_at: "2026-09-26T00:00:00Z".into(),
         }
@@ -604,6 +606,134 @@ mod tests {
             .expect_err("a connection that does not exist");
         assert!(refusal.message.contains("nowhere"), "{}", refusal.message);
         assert!(window.try_recv().is_err());
+    }
+
+    /// Every tool that takes a connection, asked about `id`.
+    async fn refusals(agent: &Agent, id: &str) -> Vec<(&'static str, Option<String>)> {
+        let of = || {
+            Parameters(Of {
+                connection_id: id.into(),
+            })
+        };
+        let sql = || "SELECT 1".to_string();
+        let said = |e: ErrorData| e.message.to_string();
+        vec![
+            ("list_tables", agent.list_tables(of()).await.err().map(said)),
+            (
+                "describe_table",
+                agent
+                    .describe_table(Parameters(Named {
+                        connection_id: id.into(),
+                        schema: "public".into(),
+                        table: "orders".into(),
+                    }))
+                    .await
+                    .err()
+                    .map(said),
+            ),
+            (
+                "run_query",
+                agent
+                    .run_query(Parameters(Statement {
+                        connection_id: id.into(),
+                        sql: sql(),
+                    }))
+                    .await
+                    .err()
+                    .map(said),
+            ),
+            (
+                "explain_query",
+                agent
+                    .explain_query(Parameters(Explain {
+                        connection_id: id.into(),
+                        sql: sql(),
+                        analyze: false,
+                    }))
+                    .await
+                    .err()
+                    .map(said),
+            ),
+            (
+                "estimate_query",
+                agent
+                    .estimate_query(Parameters(Estimated {
+                        connection_id: id.into(),
+                        sql: sql(),
+                    }))
+                    .await
+                    .err()
+                    .map(said),
+            ),
+            (
+                "open_in_editor",
+                agent
+                    .open_in_editor(Parameters(Handed {
+                        connection_id: id.into(),
+                        sql: sql(),
+                        title: None,
+                    }))
+                    .await
+                    .err()
+                    .map(said),
+            ),
+            (
+                "query_history",
+                agent.query_history(of()).await.err().map(said),
+            ),
+        ]
+    }
+
+    #[tokio::test]
+    async fn a_connection_closed_to_agents_is_as_good_as_not_there() {
+        let app = Arc::new(crate::app::tests::app().await);
+        let mut window = app.handoffs();
+        let mut ids = Vec::new();
+        for open_to_agents in [true, false] {
+            let saved = app
+                .save_connection(SaveConnectionInput {
+                    id: None,
+                    label: if open_to_agents { "Open" } else { "Closed" }.into(),
+                    config: DriverConfig::Postgres {
+                        host: "localhost".into(),
+                        // Nothing listens there: only the refusal is asked for.
+                        port: 1,
+                        database: "shop".into(),
+                        username: "reader".into(),
+                    },
+                    secret: Some("opensesame".into()),
+                    command: None,
+                    command_while_selected: false,
+                    production: false,
+                    open_to_agents,
+                    time_zone: None,
+                })
+                .await
+                .unwrap();
+            ids.push(saved);
+        }
+        let agent = Agent::new(Arc::clone(&app));
+
+        let Json(listed) = agent.list_connections().await.unwrap();
+        let labels: Vec<_> = listed.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["Open"]);
+
+        // Word for word what a connection that does not exist is told, but for
+        // the id.
+        let closed = refusals(&agent, &ids[1]).await;
+        let missing = refusals(&agent, "nowhere").await;
+        for ((tool, closed), (_, missing)) in closed.into_iter().zip(missing) {
+            let closed = closed.unwrap_or_else(|| panic!("{tool} answered"));
+            assert!(closed.contains("open to agents"), "{tool}: {closed}");
+            assert_eq!(Some(closed.replace(&ids[1], "nowhere")), missing, "{tool}");
+        }
+        assert!(window.try_recv().is_err());
+
+        // The open one gets as far as each tool can without a server.
+        for (tool, refusal) in refusals(&agent, &ids[0]).await {
+            let refusal = refusal.unwrap_or_default();
+            assert!(!refusal.contains("open to agents"), "{tool}: {refusal}");
+        }
     }
 
     #[tokio::test]

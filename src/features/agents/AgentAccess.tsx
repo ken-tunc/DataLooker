@@ -2,6 +2,7 @@ import { Bot } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useToast } from "../../components/useToast";
 import { describeError } from "../../lib/invoke";
+import { useConnections } from "../connections/hooks";
 import { useAgentAccess, useSetAgentAccess } from "./hooks";
 
 /**
@@ -59,9 +60,10 @@ function AgentAccessDialog({ onClose }: { onClose: () => void }) {
           Agents
         </h3>
         <p className="text-muted py-2 text-sm">
-          An agent that can reach this app can list your connections and read what they hold. It
-          answers on this machine only, and only whoever presents the token.
+          An agent that can reach this app can list the connections open to agents and read what
+          they hold. It answers on this machine only, and only whoever presents the token.
         </p>
+        <OpenConnections />
 
         <label className="flex cursor-pointer items-center gap-2 py-2">
           <input
@@ -96,6 +98,22 @@ function AgentAccessDialog({ onClose }: { onClose: () => void }) {
         <button type="submit">Close</button>
       </form>
     </dialog>
+  );
+}
+
+/** What answering agents would give away, named before the reader turns it on. */
+function OpenConnections() {
+  const connections = useConnections();
+  if (!connections.data) return null;
+  const open = connections.data.filter((connection) => connection.open_to_agents);
+
+  return (
+    <p className="py-2 text-sm">
+      {open.length === 0
+        ? "No connection is open to agents."
+        : `Open to agents: ${open.map((connection) => connection.label).join(", ")}.`}{" "}
+      <span className="text-muted">Edit a connection to change this.</span>
+    </p>
   );
 }
 

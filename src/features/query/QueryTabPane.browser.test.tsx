@@ -23,6 +23,7 @@ const postgres: ConnectionRecord = {
   command_while_selected: false,
   time_zone: null,
   production: false,
+  open_to_agents: false,
   created_at: "2026-09-20T00:00:00Z",
 };
 
@@ -305,22 +306,25 @@ describe("explaining a statement", () => {
     const graph = screen.getByRole("tree", { name: "Plan graph" });
     await expect.element(graph).toBeVisible();
     const drawn = () => graph.element().querySelector("svg > g")?.getAttribute("transform");
-    // Drawn once the viewport has been measured, and listened to a frame later.
     await expect.poll(drawn).toBeTruthy();
-    await new Promise(requestAnimationFrame);
     const fitted = drawn();
 
     // A pinch, as macOS delivers one.
-    graph.element().dispatchEvent(
-      new WheelEvent("wheel", {
-        deltaY: -50,
-        ctrlKey: true,
-        clientX: 100,
-        clientY: 100,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    const pinch = () =>
+      graph.element().dispatchEvent(
+        new WheelEvent("wheel", {
+          deltaY: -50,
+          ctrlKey: true,
+          clientX: 100,
+          clientY: 100,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    // The wheel is listened to from an effect, which can run after the graph is
+    // drawn, so one that nothing heard is sent again. One that was heard is
+    // cancelled, and not repeated: each zooms further.
+    await expect.poll(pinch).toBe(false);
     await expect.poll(drawn).not.toBe(fitted);
     expect(drawn()).toMatch(/scale\(1\.6/);
 

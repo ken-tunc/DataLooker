@@ -11,7 +11,6 @@ use tokio::time::Instant;
 use ts_rs::TS;
 
 use crate::app::App;
-use crate::db::connection;
 use crate::db::history::Source;
 use crate::error::AppError;
 
@@ -69,12 +68,7 @@ impl App {
                 "there is no statement to hand over".into(),
             ));
         }
-        if connection::find_by_id(&self.pool, connection_id)
-            .await?
-            .is_none()
-        {
-            return Err(AppError::NotFound(format!("connection {connection_id}")));
-        }
+        self.open_to_agents(connection_id).await?;
         // Before counting it: a statement nobody could receive does not use up
         // the agent's allowance.
         if self.handoffs.receiver_count() == 0 {
@@ -134,6 +128,7 @@ mod tests {
                 command: None,
                 command_while_selected: false,
                 production: false,
+                open_to_agents: true,
                 time_zone: None,
             })
             .await

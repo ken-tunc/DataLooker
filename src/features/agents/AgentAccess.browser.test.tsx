@@ -1,9 +1,28 @@
 import { describe, expect, it } from "vite-plus/test";
+import type { ConnectionRecord } from "../../bindings/ConnectionRecord";
 import { type Replies, renderApp, stubIpc } from "../../test/harness";
 import { AgentAccess } from "./AgentAccess";
 
 const shut = { enabled: false, token: "", port: 0 };
 const open = { enabled: true, token: "a-secret-token", port: 41234 };
+
+const shop: ConnectionRecord = {
+  id: "id-1",
+  label: "Shop",
+  config: {
+    kind: "postgres",
+    host: "localhost",
+    port: 5432,
+    database: "shop",
+    username: "reader",
+  },
+  command: null,
+  command_while_selected: false,
+  time_zone: null,
+  production: false,
+  open_to_agents: true,
+  created_at: "2026-09-20T00:00:00Z",
+};
 
 async function agents(replies: Replies) {
   const ipc = stubIpc(replies);
@@ -20,6 +39,28 @@ describe("AgentAccess", () => {
     await expect.element(screen.getByRole("dialog", { name: "Agents" })).toBeVisible();
     await expect.element(screen.getByText("Answer agents")).toBeVisible();
     expect(screen.getByLabelText("Token", { exact: true }).elements()).toEqual([]);
+  });
+
+  it("names the connections an agent would see, and only those", async () => {
+    const { screen } = await agents({
+      agent_access: shut,
+      list_connections: [
+        shop,
+        { ...shop, id: "id-2", label: "Payroll", open_to_agents: false },
+        { ...shop, id: "id-3", label: "Staging" },
+      ],
+    });
+
+    await expect.element(screen.getByText(/^Open to agents: Shop, Staging\./)).toBeVisible();
+  });
+
+  it("says so when no connection is open", async () => {
+    const { screen } = await agents({
+      agent_access: open,
+      list_connections: [{ ...shop, open_to_agents: false }],
+    });
+
+    await expect.element(screen.getByText(/^No connection is open to agents\./)).toBeVisible();
   });
 
   it("opens the door and shows what to hand an agent", async () => {

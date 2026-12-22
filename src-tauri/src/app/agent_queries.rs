@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 use crate::app::App;
+use crate::db::connection::{self, ConnectionRecord};
 use crate::db::history::{HistoryEntry, Source};
 use crate::drivers::session::Whose;
 use crate::drivers::{QueryPlan, QueryResult};
@@ -18,6 +19,24 @@ const ROWS: usize = 1_000;
 const WAIT: Duration = Duration::from_secs(60);
 
 impl App {
+    pub async fn agent_connections(&self) -> Result<Vec<ConnectionRecord>, AppError> {
+        let mut records = connection::list_all(&self.pool).await?;
+        records.retain(|record| record.open_to_agents);
+        Ok(records)
+    }
+
+    /// Refuses a connection the reader has not opened to agents, in the same
+    /// words as one that does not exist, so an agent cannot tell which it is.
+    pub(super) async fn open_to_agents(&self, connection_id: &str) -> Result<(), AppError> {
+        let found = connection::find_by_id(&self.pool, connection_id).await?;
+        if found.is_some_and(|record| record.open_to_agents) {
+            return Ok(());
+        }
+        Err(AppError::NotFound(format!(
+            "no connection {connection_id} is open to agents; the reader opens one by editing it"
+        )))
+    }
+
     pub async fn run_agent_query(
         &self,
         connection_id: &str,
@@ -101,14 +120,93 @@ impl App {
         connection_id: &str,
         limit: u32,
     ) -> Result<Vec<HistoryEntry>, AppError> {
+        self.open_to_agents(connection_id).await?;
         crate::db::history::list(&self.pool, connection_id, limit).await
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{mpsc, Arc, Mutex};
+
     use super::*;
+    use crate::app::connections::SaveConnectionInput;
     use crate::app::tests::app_reaching_postgres;
+    use crate::db::connection::DriverConfig;
+    use crate::secrets::{InMemorySecretStore, SecretStore};
+
+    /// Stands in for macOS asking the reader whether the app may read the
+    /// keychain: a read says it began, then waits to be answered.
+    struct Asking {
+        asked: tokio::sync::mpsc::UnboundedSender<()>,
+        answered: Mutex<mpsc::Receiver<()>>,
+        store: InMemorySecretStore,
+    }
+
+    impl SecretStore for Asking {
+        fn get(&self, id: &str) -> Result<Option<String>, AppError> {
+            let _ = self.asked.send(());
+            let _ = self.answered.lock().unwrap().recv();
+            self.store.get(id)
+        }
+        fn set(&self, id: &str, secret: &str) -> Result<(), AppError> {
+            self.store.set(id, secret)
+        }
+        fn delete(&self, id: &str) -> Result<(), AppError> {
+            self.store.delete(id)
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn refuses_a_connection_closed_while_the_keychain_waits_on_the_reader() {
+        let (asked_tx, mut asked) = tokio::sync::mpsc::unbounded_channel();
+        let (answer, answered) = mpsc::channel();
+        // On disk, because the waiting read may still hold the only connection
+        // a database in memory has.
+        let dir = std::env::temp_dir().join(format!(
+            "datalooker-asking-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let app = Arc::new(App::new(
+            crate::db::open(&dir).await.unwrap(),
+            dir.clone(),
+            Box::new(Asking {
+                asked: asked_tx,
+                answered: Mutex::new(answered),
+                store: InMemorySecretStore::default(),
+            }),
+        ));
+        let input = |id: Option<String>, open_to_agents| SaveConnectionInput {
+            secret: id.is_none().then(|| "opensesame".into()),
+            id,
+            label: "Shop".into(),
+            config: DriverConfig::Postgres {
+                host: "localhost".into(),
+                port: 1,
+                database: "shop".into(),
+                username: "reader".into(),
+            },
+            command: None,
+            command_while_selected: false,
+            production: false,
+            open_to_agents,
+            time_zone: None,
+        };
+        let id = app.save_connection(input(None, true)).await.unwrap();
+
+        let reaching = tokio::spawn({
+            let (app, id) = (Arc::clone(&app), id.clone());
+            async move { app.session_for(&id, Whose::Agent).await.map(|_| ()) }
+        });
+        asked.recv().await.expect("the keychain asked");
+        app.save_connection(input(Some(id), false)).await.unwrap();
+        // Every read from here on is answered at once.
+        drop(answer);
+
+        let refusal = reaching.await.unwrap().unwrap_err().to_string();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(refusal.contains("open to agents"), "{refusal}");
+    }
 
     #[tokio::test]
     async fn reads_for_an_agent_and_writes_for_nobody() {

@@ -80,8 +80,8 @@ inside the SQLite transaction so a keychain failure rolls the row back.
 
 A connection's driver settings are one JSON `config` column, so a new driver needs no
 migration. Its shell command, and whether that runs only while the connection is
-selected, its time zone, and whether it is marked production are columns of their own:
-they belong to the reader, not the driver.
+selected, its time zone, and whether it is marked production or open to agents are columns
+of their own: they belong to the reader, not the driver.
 
 ## Sessions
 
@@ -148,6 +148,10 @@ workflow fails.
 The server is off until the reader opens it. Its port is stored so an agent configured once
 keeps working; its token is in the keychain, because it buys the running app, which holds
 the database keys.
+
+An agent sees only the connections the reader opened to it, and a new one starts closed. A
+closed connection is refused in the words of one that does not exist, so an agent cannot
+learn that it is there.
 
 An agent may only read, and that is a decision, not a stage. The database enforces it, not
 a parser here: a PostgreSQL statement runs inside `BEGIN READ ONLY`, which the statement

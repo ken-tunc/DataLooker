@@ -75,6 +75,8 @@ pub struct SaveConnectionInput {
     pub time_zone: Option<String>,
     /// Mark it as production, where every statement that writes asks first.
     pub production: bool,
+    /// Let agents see it and read what it holds.
+    pub open_to_agents: bool,
 }
 
 /// `stored` in the order `asked` names them, then the rest as they were.
@@ -114,6 +116,7 @@ async fn save(
         command_while_selected: input.command_while_selected,
         time_zone: given(input.time_zone.as_deref()),
         production: input.production,
+        open_to_agents: input.open_to_agents,
     };
     // Asked of the row rather than the keychain, which may ask the reader
     // whether the app may read it.
@@ -336,6 +339,7 @@ mod tests {
             command: None,
             command_while_selected: false,
             production: false,
+            open_to_agents: false,
             time_zone: None,
         }
     }
@@ -410,6 +414,7 @@ mod tests {
                 command: Some("   ".into()),
                 command_while_selected: false,
                 production: false,
+                open_to_agents: false,
                 time_zone: Some(" ".into()),
                 ..input(None, "Local", Some("hunter2"))
             },

@@ -66,6 +66,7 @@ mod tests {
                     command_while_selected: false,
                     time_zone: None,
                     production,
+                    open_to_agents: false,
                 })
                 .await
                 .unwrap();

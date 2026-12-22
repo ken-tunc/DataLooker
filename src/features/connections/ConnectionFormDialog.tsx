@@ -315,6 +315,16 @@ export function ConnectionFormDialog({ mode, source, onClose }: Props) {
               />
               Production: every statement that writes asks first
             </label>
+
+            <label className="label mt-1 cursor-pointer">
+              <input
+                type="checkbox"
+                className="checkbox checkbox-sm"
+                checked={values.openToAgents}
+                onChange={(event) => update("openToAgents", event.target.checked)}
+              />
+              Open to agents: they can list it and read what it holds
+            </label>
           </fieldset>
 
           <div className="modal-action">

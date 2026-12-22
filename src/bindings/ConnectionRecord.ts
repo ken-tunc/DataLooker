@@ -17,4 +17,8 @@ time_zone: string | null,
 /**
  * Marked as production: every statement that writes asks first.
  */
-production: boolean, created_at: string, };
+production: boolean, 
+/**
+ * Whether an agent may see it. One that may not is not told it exists.
+ */
+open_to_agents: boolean, created_at: string, };

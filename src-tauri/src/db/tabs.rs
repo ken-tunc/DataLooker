@@ -131,6 +131,7 @@ mod tests {
                 command: None,
                 command_while_selected: false,
                 production: false,
+                open_to_agents: false,
                 time_zone: None,
             };
             insert(&pool, id, fields).await.unwrap();
