@@ -1,4 +1,4 @@
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { ConnectionRecord } from "../../bindings/ConnectionRecord";
 import type { SchemaDiagram } from "../../bindings/SchemaDiagram";
@@ -137,12 +137,32 @@ describe("a schema's diagram", () => {
       const box = graph.getByRole("group", { name: "orders" }).element().getBoundingClientRect();
       return box.top >= seen.top && box.bottom <= seen.bottom;
     };
-    graph.element().dispatchEvent(new WheelEvent("wheel", { deltaY: 5000, cancelable: true }));
-    await expect.poll(inView).toBe(false);
+    // The wheel is listened to from an effect, which can run after the tables are
+    // seen, so one that nothing heard is sent again.
+    await expect
+      .poll(() => {
+        graph.element().dispatchEvent(new WheelEvent("wheel", { deltaY: 5000, cancelable: true }));
+        return inView();
+      })
+      .toBe(false);
 
     await screen.getByRole("checkbox", { name: "Keys only" }).click();
 
     await expect.poll(inView).toBe(true);
+  });
+
+  it("keeps its buttons in reach in the smallest window", async () => {
+    await page.viewport(800, 600);
+    try {
+      const { screen, graph } = await drawn();
+      for (const name of ["Copy as Mermaid", "Save as SVG…"]) {
+        const button = screen.getByRole("button", { name }).element();
+        expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(800);
+      }
+      expect(graph.element().getBoundingClientRect().height).toBeGreaterThan(300);
+    } finally {
+      await page.viewport(1280, 800);
+    }
   });
 
   it("opens a table from its name, by pointer and by keyboard", async () => {
