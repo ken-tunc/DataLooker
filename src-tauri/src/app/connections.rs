@@ -17,7 +17,11 @@ impl App {
     pub async fn save_connection(&self, input: SaveConnectionInput) -> Result<String, AppError> {
         let edited = input.id.clone();
         let commandless = given(input.command.as_deref()).is_none();
+        let closed_to_agents = !input.open_to_agents;
         let saved = save(input, &self.pool, self.secrets.as_ref()).await;
+        if let (Ok(id), true) = (&saved, closed_to_agents) {
+            self.stop_sharing_from(id);
+        }
         // Its stop button goes with its command. Any other edit leaves it
         // running: renaming a connection is no reason to drop a tunnel.
         if let (Ok(id), true) = (&saved, commandless) {
@@ -50,6 +54,7 @@ impl App {
     pub async fn delete_connection(&self, id: &str) -> Result<(), AppError> {
         let deleted = delete(id, &self.pool, self.secrets.as_ref()).await;
         self.sessions.close(id);
+        self.stop_sharing_from(id);
         self.stop_language_server(id);
         self.catalogs.forget(id);
         // Its stop button is going with the row.

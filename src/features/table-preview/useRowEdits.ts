@@ -107,6 +107,10 @@ export function useRowEdits(
     return "draft" in at ? at.draft.values[column] : edits.updates[at.id]?.set[column];
   }
 
+  function isNew(row: number) {
+    return row < drafts.length;
+  }
+
   function rowClass(row: number) {
     const at = rowAt(row);
     if (at && "draft" in at) return "bg-success/10";
@@ -169,6 +173,8 @@ export function useRowEdits(
     pageEditable,
     /** What the grid needs to edit cells, while they may be edited. */
     grid,
+    /** Whether the row is a draft, which it stays while a save is in flight. */
+    isNew,
     pending: editCount(edits),
     commit,
     selectRow,

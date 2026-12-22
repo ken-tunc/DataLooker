@@ -477,6 +477,8 @@ mod tests {
         assert!(names.contains(&"explain_query"), "{names:?}");
         assert!(names.contains(&"query_history"), "{names:?}");
         assert!(names.contains(&"open_in_editor"), "{names:?}");
+        assert!(names.contains(&"shared_cells"), "{names:?}");
+        assert!(names.contains(&"show_rows"), "{names:?}");
 
         server.stop().await;
     }

@@ -3,8 +3,9 @@ import type { Handoff } from "./Handoff";
 import type { LspExit } from "./LspExit";
 import type { LspMessage } from "./LspMessage";
 import type { ShellExit } from "./ShellExit";
+import type { ShownRows } from "./ShownRows";
 
 /**
  * Every event the window may listen for, by name.
  */
-export type Events = { "shell:exit": ShellExit, "lsp:message": LspMessage, "lsp:exit": LspExit, "agent:handoff": Handoff, };
+export type Events = { "shell:exit": ShellExit, "lsp:message": LspMessage, "lsp:exit": LspExit, "agent:handoff": Handoff, "agent:shown": ShownRows, };

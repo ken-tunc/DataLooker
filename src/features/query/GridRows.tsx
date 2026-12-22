@@ -4,9 +4,16 @@ import { useFixedRows } from "../../lib/fixedRows";
 import { holdsText } from "./arrange";
 import { formatCell } from "./cell";
 import { type CellPeekState, PEEK_DELAY_MS } from "./peek";
+import type { Reveal } from "./ResultGrid";
 import { type Cell, type GridSelection, holds, sameCell } from "./selection";
 
 const ROW_HEIGHT = 28;
+
+/**
+ * The bar at the edge, so that the mark is not told by its tint alone. A
+ * shadow rather than a border, which would move the cells off their columns.
+ */
+const MARKED = "bg-secondary/15 inset-shadow-[4px_0_0_var(--color-secondary)]";
 
 /** What a grid needs to let a cell be written as well as read. */
 export type GridEditing = {
@@ -30,6 +37,8 @@ export function GridRows({
   peek,
   editing,
   find,
+  marked,
+  reveal,
   onMenu,
   onFollow,
 }: {
@@ -42,6 +51,9 @@ export function GridRows({
   editing?: GridEditing;
   /** In lower case: a cell that holds it is marked. */
   find: string;
+  marked?: (row: number) => boolean;
+  /** Scrolled to even when its row is already the selected one. */
+  reveal: Reveal | null;
   onMenu: (cell: Cell, x: number, y: number) => void;
   /** Open what the cell's foreign key names. */
   onFollow?: (cell: Cell) => void;
@@ -64,6 +76,9 @@ export function GridRows({
   useEffect(() => {
     if (focusRow !== null) keepInView(focusRow);
   }, [focusRow]);
+  useEffect(() => {
+    if (reveal) keepInView(reveal.row);
+  }, [reveal]);
 
   return (
     <div ref={setList} className="relative" style={{ height: shown.totalHeight }}>
@@ -75,7 +90,8 @@ export function GridRows({
             role="row"
             className={`hover:bg-base-200/60 absolute flex w-full items-center ${
               editing?.rowClass?.(item.index) ?? ""
-            }`}
+            } ${marked?.(item.index) ? MARKED : ""}`}
+            aria-current={marked?.(item.index) || undefined}
             style={{ height: ROW_HEIGHT, transform: `translateY(${item.start}px)` }}
           >
             {row.map((cell, column) => {

@@ -165,6 +165,13 @@ A statement an agent may not run is handed to the reader instead: it opens in a 
 runs, if at all, on the reader's session by the reader's hand, so read-only holds without
 the reader copying between the agent and the editor.
 
+The reader shares the cells they selected, one selection at a time and in memory only, and
+an agent is told nothing else of what is on their screen. A connection closed to agents
+stays closed here too: the reader is refused with the reason, since a selection made by
+mistake would be out for good. The other way, an agent opens rows in a tab by naming a
+statement, never by handing over rows, so what the reader judges is what the database
+answered.
+
 ## Processes
 
 A connection's command, `go install`, and the lookup of a language server all go through
