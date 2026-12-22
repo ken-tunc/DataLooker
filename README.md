@@ -1,81 +1,42 @@
 # DataLooker
 
-A GUI database client for macOS, built with Tauri 2, Rust and React 19. It speaks
-PostgreSQL and BigQuery.
+A PostgreSQL and BigQuery client for macOS, built with Tauri 2, Rust and React 19.
+
+![A query and its rows, beside the schema tree](docs/images/query.png)
+
+| Schema diagram                                                             | Query plan                                                                   |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| ![A schema's tables joined by their foreign keys](docs/images/diagram.png) | ![An analyzed plan with each step's share of the time](docs/images/plan.png) |
 
 ## Features
 
-- **Connections** — PostgreSQL and BigQuery, signed in as the account `bq` uses
-  (`gcloud auth login`) or with Application Default Credentials (`gcloud auth
-  application-default login`). Passwords stay in the macOS keychain. A
-  connection can carry a shell command, such as an SSH tunnel, started and stopped from
-  its header, or run only while the connection is selected.
-- **SQL editor** — Monaco with tabs, which each connection reopens after a restart with
-  what was written in them, completion from the database (`sqls` for PostgreSQL,
-  a GoogleSQL helper for BigQuery), PostgreSQL syntax errors marked as you type,
-  formatting in either dialect that keeps comments and keyword case, and vim keybindings.
-  A BigQuery statement is dry-run as you type, and the footer says what it would scan,
-  what that costs at on-demand pricing, which partitioned table it reads whole, or what
-  BigQuery refused it for.
-  A PostgreSQL connection keeps one session, so `BEGIN`, `SET` and temporary tables last
-  between statements; its header says when a transaction is open, or has failed, and
-  commits or rolls it back.
-  ⌘Enter runs the selection, or on PostgreSQL the statement under the cursor, told
-  apart by PostgreSQL's own grammar; BigQuery runs the whole text as one script.
-  Several statements run in order and stop at the first that fails, each with its
-  result.
-  A `DROP`, a `TRUNCATE`, an `ALTER TABLE ... DROP COLUMN` and, on PostgreSQL, an `UPDATE`
-  or `DELETE` without a `WHERE` ask before they run: PostgreSQL's from its parse tree,
-  BigQuery's from a dry run. On a connection marked production, drawn in red, every
-  statement that writes asks.
-- **Results** — a virtualized grid with resizable columns, and the whole of a value the
-  cell cuts short on hover, with documents indented. A range of cells, dragged or
-  stretched with ⇧, is copied as a spreadsheet pastes it, or from the right-click menu
-  with its headers, as Markdown, as JSON, or, from a PostgreSQL table, as an `INSERT`.
-  A query's rows are sorted by a click on a column and searched as you type without
-  running it again. The rows the grid shows can be saved as CSV or JSON. Points in time
-  (`timestamptz`, BigQuery's `TIMESTAMP`) are shown in the connection's time zone, UTC
-  unless it names another.
-- **Plans** — a PostgreSQL statement's plan as a tree, estimated, or analyzed: run
-  inside a read-only transaction and rolled back, so the server refuses a write and
-  nothing the run did is kept, not even the table an analyzed `CREATE TABLE AS` makes,
-  while a transaction you have open stays as it was. An analyzed plan shows each node's
-  own share of the time, estimates tenfold or more off, and what the plan states
-  outright: a sort or hash on disk, a lossy bitmap, missing workers, a filter that throws
-  most rows away. Every key of a node is a click away. The plan can also be drawn as a
-  graph, each line as wide as the rows it carries.
-- **Schema tree** — schemas and their tables, with a folder each for functions and
-  procedures (BigQuery's routines), sequences with their value and owning column, and
-  types: an enum's labels, a composite's attributes, what a domain narrows. An open
-  table lists its columns and, with their size, its indexes. A comment (a BigQuery
-  description) is shown beside a column, and beside a table when the pointer rests on
-  its name. Everything is filterable by name, and day-named tables such as
-  `events_20250101` are folded into one row. Opening a routine shows the statement that
-  would make it, which can be copied into a query tab to edit.
-- **Diagrams** — a PostgreSQL schema's tables drawn with the foreign keys that join them,
-  those of other schemas they reach included, from the button beside the schema in the
-  tree. It can be narrowed to the key columns or to the tables that are joined, copied as
-  Mermaid and saved as SVG; a table's name opens the table.
-- **Tables** — rows with filter, sort and paging; the filter completes the table's columns
-  and SQL keywords. A PostgreSQL table also shows the
-  `CREATE` statement with its comments, indexes and triggers, and one with a primary key
-  can be edited in place. PostgreSQL's foreign keys are followed both ways: from a cell to
-  the row it references, and from a row's right-click menu to the rows that reference it.
-  A BigQuery table can be read as it was at any point in its
-  time-travel window, after showing what the query would scan.
-- **History** — every statement run is logged and can be reopened.
-- **Templates** — statements kept under a name, with `@name` blanks. Using one asks for
-  each value, as text, a number, a boolean, `NULL` or SQL written as it is, and opens the
-  statement it makes in a new tab.
-- **Agents** — an optional MCP server on localhost, behind a token, lets your own agents
-  list connections, read schemas with the keys that join their tables, run read-only
-  statements, read their plans and ask what a BigQuery statement would scan. A statement that writes, they hand to you: it
-  opens in a new tab, marked as theirs, and runs only if you run it. What they run or
-  hand over is logged and marked.
+- **SQL editor** — completion, formatting, vim keybindings, and tabs that survive a
+  restart. PostgreSQL syntax errors are marked as you type; BigQuery shows what a
+  statement would scan and cost before you run it.
+- **Results** — sort and search the rows without running the query again, copy a range
+  as Markdown or JSON, and save them as CSV or JSON.
+- **Tables** — filter, sort and page through rows. On PostgreSQL, edit them in place and
+  follow foreign keys in both directions; on BigQuery, read a table as it was earlier.
+- **Schema** — browse tables, routines, sequences and types, and draw a PostgreSQL schema
+  as a diagram to copy as Mermaid or save as SVG.
+- **Plans** — see a PostgreSQL plan as a tree or a graph, with slow steps and bad estimates
+  pointed out. Analyzing a statement never keeps what it wrote.
+- **Safety** — a `DROP`, a `TRUNCATE`, or a PostgreSQL `UPDATE` or `DELETE` without a
+  `WHERE` asks before it runs, and on a connection marked production every statement you
+  run that writes does.
+- **History and templates** — reopen any statement you ran, or keep one with `@name`
+  blanks to fill in.
+- **Connections** — passwords stay in the macOS keychain, BigQuery uses your `gcloud`
+  sign-in, and an SSH tunnel or other command can run alongside a connection.
+- **Agents** — an optional local MCP server lets your AI agents read schemas and run
+  read-only statements. Anything that writes is handed to you to run.
 
 ## Keyboard
 
 Press ⌘? for this list in the app.
+
+<details>
+<summary>All shortcuts</summary>
 
 | Keys              | What it does                           |
 | ----------------- | -------------------------------------- |
@@ -103,6 +64,8 @@ Press ⌘? for this list in the app.
 | ↑, ↓, ⌃N, ⌃P      | Next / previous node in a plan         |
 | ⌃N, ⌃P            | Next / previous item in a palette      |
 | ⌥↑, ⌥↓            | Move the focused connection up / down  |
+
+</details>
 
 ## Installing a release
 
