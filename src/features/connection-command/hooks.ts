@@ -80,12 +80,21 @@ export function useCommandsFollowSelection() {
 }
 
 /**
- * An ending nobody asked for is news, and the last thing the command wrote is
- * usually why. Mount this once.
+ * A command can start without the window asking, for an agent. An ending
+ * nobody asked for is news, and the last thing the command wrote is usually
+ * why. Mount this once.
  */
-export function useCommandExits() {
+export function useCommandEvents() {
   const queryClient = useQueryClient();
   const { show } = useToast();
+
+  useEffect(
+    () =>
+      subscribe("shell:start", () => {
+        void queryClient.invalidateQueries({ queryKey: commandKeys.all });
+      }),
+    [queryClient],
+  );
 
   useEffect(
     () =>

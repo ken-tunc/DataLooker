@@ -258,7 +258,7 @@ export function ConnectionFormDialog({ mode, source, onClose }: Props) {
               id={`${fieldId}-command`}
               label="Command"
               error={errors.command}
-              hint="Run before connecting, from the connection's header: a port forward or an SSH tunnel. Optional."
+              hint="Run before connecting, from the connection's header: a port forward or an SSH tunnel. Unless the connection is production, an agent that needs it starts it too. Optional."
             >
               <input
                 id={`${fieldId}-command`}

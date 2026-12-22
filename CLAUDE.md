@@ -200,6 +200,15 @@ agent is given it before the reader keeps it: a suggestion can rest on what the 
 and approval is what stops a row from instructing the next agent. A suggestion does not
 bring the window forward; it waits to be looked at.
 
+An agent that finds a database out of reach has the connection's command started for it,
+even one that otherwise runs only while the connection is selected, but never on a
+connection marked production: there the reader decides when a way in is open. Two tunnels often
+forward the same local port, and whatever answers there may be another connection's
+database, so an agent is refused while a different command holds the port, and the reader's
+command takes the port from one an agent had started. Until it does, the reader is refused
+too, since they never opened that tunnel and could write through it unaware. Marking a
+connection production stops a command an agent had started for it.
+
 ## Processes
 
 A connection's command, `go install`, and the lookup of a language server all go through

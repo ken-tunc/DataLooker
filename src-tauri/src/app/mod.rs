@@ -34,7 +34,7 @@ use crate::error::AppError;
 use crate::lsp::{LspNotice, LspRegistry};
 use crate::mcp::Listening;
 use crate::secrets::SecretStore;
-use crate::shell::{ShellExit, ShellRegistry};
+use crate::shell::{ShellExit, ShellRegistry, ShellStart};
 use completion::Catalogs;
 use handoffs::{Handed, Handoff};
 use query::QueryRegistry;
@@ -63,6 +63,10 @@ pub struct App {
     /// when the command ends.
     shells: Arc<ShellRegistry>,
     exits: broadcast::Sender<ShellExit>,
+    starts: broadcast::Sender<ShellStart>,
+    /// Held while deciding whether to start a command and starting it: two at
+    /// once could each find a port free and both take it.
+    starting: tokio::sync::Mutex<()>,
     /// Shared with the task reading each server, which takes its own entry out
     /// when the server stops answering.
     servers: Arc<LspRegistry>,
@@ -96,6 +100,8 @@ impl App {
             queries: QueryRegistry::default(),
             shells: Arc::new(ShellRegistry::default()),
             exits: broadcast::channel(EXITS_HELD).0,
+            starts: broadcast::channel(EXITS_HELD).0,
+            starting: tokio::sync::Mutex::new(()),
             servers: Arc::new(LspRegistry::default()),
             notices: broadcast::channel(NOTICES_HELD).0,
             catalogs: Catalogs::default(),
@@ -119,13 +125,16 @@ impl App {
         // leave it out.
         if whose == Whose::Agent {
             self.open_to_agents(id).await?;
+            self.reach_for_agent(id).await?;
+        } else {
+            self.keep_reader_from_agents_port(id).await?;
         }
         let session = self
             .sessions
             .get(id, whose, &self.pool, self.secrets.as_ref())
             .await?;
-        // Again, because the keychain may have waited on the reader, who can
-        // close the connection to agents meanwhile.
+        // Again, because the command or the keychain may have taken a while,
+        // and the reader can close the connection to agents meanwhile.
         if whose == Whose::Agent {
             self.open_to_agents(id).await?;
         }

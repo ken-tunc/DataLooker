@@ -18,6 +18,7 @@ impl App {
         let edited = input.id.clone();
         let commandless = given(input.command.as_deref()).is_none();
         let closed_to_agents = !input.open_to_agents;
+        let production = input.production;
         let saved = save(input, &self.pool, self.secrets.as_ref()).await;
         if let (Ok(id), true) = (&saved, closed_to_agents) {
             self.stop_sharing_from(id);
@@ -25,7 +26,10 @@ impl App {
         // Its stop button goes with its command. Any other edit leaves it
         // running: renaming a connection is no reason to drop a tunnel.
         if let (Ok(id), true) = (&saved, commandless) {
-            self.stop_command(id).await;
+            self.retire_command(id).await;
+        }
+        if let (Ok(id), true) = (&saved, production) {
+            self.retire_agents_command(id).await;
         }
         // A failed save may still have changed the password, so the session
         // goes either way.
@@ -58,7 +62,7 @@ impl App {
         self.stop_language_server(id);
         self.catalogs.forget(id);
         // Its stop button is going with the row.
-        self.stop_command(id).await;
+        self.retire_command(id).await;
         deleted
     }
 }

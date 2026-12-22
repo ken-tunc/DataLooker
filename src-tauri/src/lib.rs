@@ -36,7 +36,7 @@ pub fn run() {
                 app_data_dir.clone(),
                 Box::new(KeyringStore::new(service)?),
             ));
-            commands::shell::forward_exits(app.handle().clone(), &state);
+            commands::shell::forward_runs(app.handle().clone(), &state);
             commands::lsp::forward_notices(app.handle().clone(), &state);
             commands::agents::forward_handoffs(app.handle().clone(), &state);
             // A taken port is worth logging, not refusing to start over.
@@ -53,10 +53,11 @@ pub fn run() {
             // Nothing else would stop a tunnel once the app is gone.
             if matches!(event, tauri::RunEvent::Exit) {
                 let app = handle.state::<std::sync::Arc<App>>();
+                // First, since an agent can have a command started.
+                app.stop_answering_agents();
                 app.stop_all_commands();
                 // Each holds a connection to a database.
                 app.stop_all_language_servers();
-                app.stop_answering_agents();
             }
         });
 }
