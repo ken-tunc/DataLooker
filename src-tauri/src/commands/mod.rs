@@ -28,6 +28,7 @@ use crate::app::connections::SaveConnectionInput;
 use crate::app::edit::TableEdits;
 use crate::app::handoffs::Handoff;
 use crate::app::preview::{PreviewCost, PreviewRequest};
+use crate::app::sharing::{SharedCells, SharedSummary, ShownRows};
 use crate::app::statements::StatementSpan;
 use crate::app::syntax::SyntaxError;
 use crate::app::tabs::SaveTabsInput;
@@ -155,6 +156,9 @@ commands! {
     lsp::install_language_server(ConnectionArgs) -> ();
     agents::agent_access() -> AgentAccess;
     agents::set_agent_access(AgentAccessArgs) -> AgentAccess;
+    agents::share_cells(SharedCells) -> ();
+    agents::shared_cells() -> Option<SharedSummary>;
+    agents::stop_sharing() -> ();
     [window] files::save_text_file(SaveTextFileArgs) -> Option<String>;
 }
 
@@ -312,6 +316,7 @@ events! {
     lsp_message = "lsp:message" => LspMessage;
     lsp_exit = "lsp:exit" => LspExit;
     agent_handoff = "agent:handoff" => Handoff;
+    agent_shown = "agent:shown" => ShownRows;
 }
 
 #[cfg(test)]

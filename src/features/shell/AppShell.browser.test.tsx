@@ -376,6 +376,35 @@ describe("AppShell", () => {
     await expect.poll(titles).toEqual(["Query 1", "Query 2agent", "Query 3agent"]);
   });
 
+  it("opens the rows an agent shows on their connection, and the reader can take the query up", async () => {
+    const { ipc, screen, titles, open } = await shell();
+    await open("Local");
+
+    ipc.emit("agent:shown", {
+      connection_id: "id-2",
+      title: "Refunds",
+      summary: "One order was refunded twice.",
+      sql: "SELECT id FROM refunds",
+      result: {
+        columns: [{ name: "id", type_name: "INT4", instant: false }],
+        rows: [[41], [42]],
+        truncated: false,
+        elapsed_ms: 1,
+      },
+      marks: [{ rows: [1], note: "Refunded twice" }],
+    });
+
+    await expect
+      .element(screen.getByRole("tab", { name: "Refunds, shown by an agent" }))
+      .toHaveAttribute("aria-selected", "true");
+    await expect.element(screen.getByText("One order was refunded twice.")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /Refunded twice/ })).toBeVisible();
+
+    await screen.getByRole("button", { name: "Open the query" }).click();
+    await expect.poll(titles).toEqual(["Refundsagent", "Refunds"]);
+    expect(ipc.calls.some(({ command }) => command === "execute_query")).toBe(false);
+  });
+
   describe("across a restart", () => {
     const saved = {
       tabs: [

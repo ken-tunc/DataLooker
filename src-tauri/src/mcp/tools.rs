@@ -2,6 +2,7 @@
 //! the same entry the window's commands use, so that what an agent can do is
 //! what DataLooker can do rather than a second implementation of it.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rmcp::handler::server::wrapper::{Json, Parameters};
@@ -9,11 +10,12 @@ use rmcp::model::{ErrorData, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{schemars, tool, tool_handler, tool_router, ServerHandler};
 use serde::{Deserialize, Serialize};
 
+use crate::app::sharing::{CellsSource, MarkRequest, ShowRequest};
 use crate::app::App;
 
 use crate::db::connection::DriverConfig;
 use crate::drivers::session::Whose;
-use crate::drivers::{ForeignKey, TableKind};
+use crate::drivers::{ForeignKey, QueryColumn, TableKind};
 use crate::error::AppError;
 
 /// An agent wants what was run lately, not the whole log.
@@ -221,6 +223,56 @@ pub struct Handed {
     pub title: Option<String>,
 }
 
+/// The cells the reader selected and shared, and nothing around them.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct Shared {
+    pub connection_id: String,
+    /// The statement whose rows they are from. Null when they are a table's.
+    pub sql: Option<String>,
+    /// The table they are from. Null when they are a statement's.
+    pub table: Option<SharedTable>,
+    pub columns: Vec<Column>,
+    /// As the reader sees them: a point in time is in their time zone, with
+    /// its offset, where `run_query` gives it in UTC.
+    pub rows: Vec<Vec<serde_json::Value>>,
+    /// True when some cells hold edits the reader has not saved, so the
+    /// database holds something else.
+    pub unsaved: bool,
+}
+
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct SharedTable {
+    pub schema: String,
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct Show {
+    /// The id of a connection, as `list_connections` gives it.
+    pub connection_id: String,
+    /// A statement that reads. Its rows are what the reader is shown, up to a
+    /// thousand, so select the columns that make the point.
+    pub sql: String,
+    /// A few words naming the rows, for the tab.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// What the rows show, in a sentence or two, for above them.
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// The rows that matter. At most twenty marks; one may cover several rows.
+    #[serde(default)]
+    pub marks: Vec<Marked>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct Marked {
+    /// Column names and the values that tell the row or rows, as `run_query`
+    /// returns them: `{"id": 42}`. Every one has to match.
+    pub values: BTreeMap<String, serde_json::Value>,
+    /// Why these rows matter, for the reader.
+    pub note: String,
+}
+
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct Of {
     /// The id of a connection, as `list_connections` gives it.
@@ -336,14 +388,7 @@ impl Agent {
             .await
             .map_err(refused)?;
         Ok(Json(Rows {
-            columns: result
-                .columns
-                .into_iter()
-                .map(|column| Column {
-                    name: column.name,
-                    type_name: column.type_name,
-                })
-                .collect(),
+            columns: columns(result.columns),
             rows: result.rows,
             truncated: result.truncated,
         }))
@@ -418,6 +463,93 @@ impl Agent {
     }
 
     #[tool(
+        name = "shared_cells",
+        description = "The cells the person at the window selected and shared with you. Read this when they ask about \"this\", \"these rows\" or what they shared. Only the selection is given, with the statement or table it is from; ask them to share more if you need it."
+    )]
+    async fn shared_cells(&self) -> Result<Json<Shared>, ErrorData> {
+        let cells = self
+            .app
+            .shared_cells()
+            .await
+            .and_then(|cells| {
+                cells.ok_or_else(|| {
+                    AppError::NotFound(
+                        "nothing is shared; the reader shares cells by selecting them, \
+                         right-clicking and choosing Share with agents"
+                            .into(),
+                    )
+                })
+            })
+            .map_err(refused)?;
+        let (sql, table) = match cells.source {
+            CellsSource::Statement { sql } => (Some(sql), None),
+            CellsSource::Table { schema, table } => (
+                None,
+                Some(SharedTable {
+                    schema,
+                    name: table,
+                }),
+            ),
+        };
+        Ok(Json(Shared {
+            connection_id: cells.connection_id,
+            sql,
+            table,
+            columns: columns(cells.columns),
+            rows: cells.rows,
+            unsaved: cells.unsaved,
+        }))
+    }
+
+    #[tool(
+        name = "show_rows",
+        description = "Show the person at the window the rows behind your answer. The statement runs, read-only, and its rows open in a new tab with the ones you mark highlighted beside your notes, and the window comes to the front. Use it when seeing the rows helps them judge a finding, not for every query. It runs the statement again, which BigQuery bills again. At most five tabs a minute, counting open_in_editor's."
+    )]
+    async fn show_rows(
+        &self,
+        Parameters(Show {
+            connection_id,
+            sql,
+            title,
+            summary,
+            marks,
+        }): Parameters<Show>,
+    ) -> Result<String, ErrorData> {
+        let shown = self
+            .app
+            .show_rows(ShowRequest {
+                connection_id: &connection_id,
+                sql: &sql,
+                title: title.as_deref(),
+                summary: summary.as_deref(),
+                marks: marks
+                    .into_iter()
+                    .map(|mark| MarkRequest {
+                        values: mark.values,
+                        note: mark.note,
+                    })
+                    .collect(),
+            })
+            .await
+            .map_err(refused)?;
+        let marked: std::collections::BTreeSet<u32> = shown
+            .marks
+            .iter()
+            .flat_map(|mark| mark.rows.iter().copied())
+            .collect();
+        Ok(format!(
+            "Opened for the reader: {} rows{}, {} of them marked.",
+            shown.result.rows.len(),
+            if shown.result.truncated {
+                ", which is not all there are"
+            } else {
+                ""
+            },
+            marked.len()
+        ))
+    }
+
+    #[tool(
         name = "query_history",
         description = "What has been run against a connection lately, by the person at the window as well as through here. Newest first."
     )]
@@ -472,7 +604,8 @@ impl Agent {
             "DataLooker reaches the databases its reader has opened to agents. Start with \
              list_connections; everything else takes one of those ids. You may \
              only read; a statement that writes is handed to the reader with \
-             open_in_editor."
+             open_in_editor. When they ask about cells they selected, read \
+             shared_cells; to show them the rows behind an answer, use show_rows."
                 .to_string(),
         );
         about
@@ -501,6 +634,16 @@ impl From<crate::db::connection::ConnectionRecord> for Connection {
             reaches,
         }
     }
+}
+
+fn columns(columns: Vec<QueryColumn>) -> Vec<Column> {
+    columns
+        .into_iter()
+        .map(|column| Column {
+            name: column.name,
+            type_name: column.type_name,
+        })
+        .collect()
 }
 
 fn joined(keys: Vec<ForeignKey>) -> Vec<Joined> {
@@ -678,6 +821,20 @@ mod tests {
                     .map(said),
             ),
             (
+                "show_rows",
+                agent
+                    .show_rows(Parameters(Show {
+                        connection_id: id.into(),
+                        sql: sql(),
+                        title: None,
+                        summary: None,
+                        marks: vec![],
+                    }))
+                    .await
+                    .err()
+                    .map(said),
+            ),
+            (
                 "query_history",
                 agent.query_history(of()).await.err().map(said),
             ),
@@ -688,6 +845,7 @@ mod tests {
     async fn a_connection_closed_to_agents_is_as_good_as_not_there() {
         let app = Arc::new(crate::app::tests::app().await);
         let mut window = app.handoffs();
+        let mut shown = app.shown();
         let mut ids = Vec::new();
         for open_to_agents in [true, false] {
             let saved = app
@@ -728,6 +886,7 @@ mod tests {
             assert_eq!(Some(closed.replace(&ids[1], "nowhere")), missing, "{tool}");
         }
         assert!(window.try_recv().is_err());
+        assert!(shown.try_recv().is_err());
 
         // The open one gets as far as each tool can without a server.
         for (tool, refusal) in refusals(&agent, &ids[0]).await {

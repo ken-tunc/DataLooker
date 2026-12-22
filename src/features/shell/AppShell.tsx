@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Handoff } from "../../bindings/Handoff";
 import type { QueryTemplate } from "../../bindings/QueryTemplate";
+import type { ShownRows } from "../../bindings/ShownRows";
 import { Splitter } from "../../components/Splitter";
 import { subscribe } from "../../lib/events";
 import { type Pane, usePaneSize } from "../../lib/paneSize";
@@ -60,6 +61,12 @@ export function AppShell() {
     tabs.openFromAgent(handoff.connection_id, handoff.sql, handoff.title ?? undefined);
   });
   useEffect(() => subscribe("agent:handoff", receive), []);
+
+  const receiveRows = useEffectEvent((shown: ShownRows) => {
+    bringForward(shown.connection_id);
+    tabs.showFromAgent(shown);
+  });
+  useEffect(() => subscribe("agent:shown", receiveRows), []);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {

@@ -312,6 +312,46 @@ describe("ResultGrid", () => {
       expect(opened).toEqual(["orders of Grace", "teams of Grace"]);
     });
 
+    it("is shared with agents, nothing around it, and says why when it is not", async () => {
+      let refused = false;
+      const ipc = stubIpc({
+        share_cells: () => {
+          if (refused) throw { kind: "Conflict", message: "this connection is not open to agents" };
+          return null;
+        },
+      });
+      const screen = await peopleGrid({
+        table: { schema: "public", table: "people" },
+        editing: {
+          pendingValue: (row, column) => (row === 1 && column === "name" ? "Hopper" : undefined),
+          onEdit: () => {},
+        },
+      });
+      const share = async () => {
+        await screen.getByText("Hopper").click({ button: "right" });
+        await screen.getByRole("menuitem", { name: "Share with agents" }).click();
+      };
+
+      await screen.getByText("Ada").click();
+      await screen.getByText("Hopper").click({ modifiers: ["Shift"] });
+      await share();
+
+      await expect.element(screen.getByText(/^Shared 2 rows with agents/)).toBeVisible();
+      expect(ipc.sent("share_cells")).toMatchObject({
+        connection_id: "c1",
+        source: { kind: "table", schema: "public", table: "people" },
+        columns: [{ name: "name" }],
+        rows: [["Ada"], ["Hopper"]],
+        unsaved: true,
+      });
+
+      refused = true;
+      await share();
+      await expect
+        .element(screen.getByText("Not shared: this connection is not open to agents"))
+        .toBeVisible();
+    });
+
     it("is copied as an INSERT only when the rows are a PostgreSQL table's", async () => {
       const table = { schema: "public", table: "people" };
       const connection = (config: ConnectionRecord["config"]): ConnectionRecord => ({

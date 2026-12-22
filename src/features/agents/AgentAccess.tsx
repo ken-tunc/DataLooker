@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useToast } from "../../components/useToast";
 import { describeError } from "../../lib/invoke";
 import { useConnections } from "../connections/hooks";
-import { useAgentAccess, useSetAgentAccess } from "./hooks";
+import { useAgentAccess, useSetAgentAccess, useSharedCells, useStopSharing } from "./hooks";
 
 /**
  * Shut until the reader opens it: anything on this machine could ask a port
@@ -88,6 +88,8 @@ function AgentAccessDialog({ onClose }: { onClose: () => void }) {
           </div>
         )}
 
+        <SharedNow />
+
         <div className="modal-action">
           <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>
             Close
@@ -114,6 +116,37 @@ function OpenConnections() {
         : `Open to agents: ${open.map((connection) => connection.label).join(", ")}.`}{" "}
       <span className="text-muted">Edit a connection to change this.</span>
     </p>
+  );
+}
+
+/** What of the reader's screen agents can read, and the way to take it back. */
+function SharedNow() {
+  const shared = useSharedCells();
+  const connections = useConnections();
+  const stop = useStopSharing();
+  const { show } = useToast();
+  if (!shared.data) return null;
+  const { connection_id, rows, columns } = shared.data;
+  const label = connections.data?.find(({ id }) => id === connection_id)?.label;
+  const names = columns.join(", ");
+
+  return (
+    <div className="flex items-center gap-2 pt-4 text-sm">
+      <span className="grow truncate" title={names}>
+        Shared with agents: {rows} {rows === 1 ? "row" : "rows"} of {names}
+        {label !== undefined && ` from ${label}`}
+      </span>
+      <button
+        type="button"
+        className="btn btn-sm"
+        disabled={stop.isPending}
+        onClick={() =>
+          stop.mutate(undefined, { onError: (error) => show(describeError(error), "error") })
+        }
+      >
+        Stop sharing
+      </button>
+    </div>
   );
 }
 

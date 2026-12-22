@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import type { ShownRows } from "../../bindings/ShownRows";
 import { useToast } from "../../components/useToast";
 import { savedTabs, saveTabs } from "../../lib/commands";
 import { IpcError } from "../../lib/invoke";
@@ -8,6 +9,7 @@ import {
   closeTab,
   openDiagramTab,
   openRoutineTab,
+  openShownTab,
   openSqlTab,
   openTableTab,
   restoreTabs,
@@ -165,6 +167,14 @@ export function useTabs() {
       void load(connectionId).then((wanted) => {
         const id = crypto.randomUUID();
         if (wanted) add(connectionId, (state) => openSqlTab(state, id, sql, title, true));
+      });
+    },
+    /** Rows an agent shows, on the connection it read them from. */
+    showFromAgent: (shown: ShownRows) => {
+      // After what was saved, which goes first.
+      void load(shown.connection_id).then((wanted) => {
+        const id = crypto.randomUUID();
+        if (wanted) add(shown.connection_id, (state) => openShownTab(state, id, shown));
       });
     },
     openTable: (connectionId: string, schema: string, table: string, view?: Partial<TableView>) =>

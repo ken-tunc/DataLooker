@@ -10,12 +10,16 @@ type Props = {
 };
 
 const unsaved = (tab: Tab) => tab.kind === "table" && tab.unsaved;
-const fromAgent = (tab: Tab) => tab.kind === "sql" && tab.fromAgent;
+/** What the badge says of a tab an agent opened, or null for the reader's. */
+function agentsPart(tab: Tab): string | null {
+  if (tab.kind === "shown") return "shown by an agent";
+  return tab.kind === "sql" && tab.fromAgent ? "written by an agent" : null;
+}
 
 function describeTab(tab: Tab): string | undefined {
   if (unsaved(tab)) return `${tab.title}, unsaved changes`;
-  if (fromAgent(tab)) return `${tab.title}, written by an agent`;
-  return undefined;
+  const part = agentsPart(tab);
+  return part === null ? undefined : `${tab.title}, ${part}`;
 }
 
 /** The tabs are siblings in the strip, in the order they are rendered. */
@@ -90,11 +94,15 @@ export function TabStrip({ state, onActivate, onClose, onOpen }: Props) {
           onKeyDown={(event) => onTabKeyDown(event, tab.id)}
         >
           {tab.title}
-          {/* Until the reader edits or runs it: what is in it is not theirs. */}
-          {fromAgent(tab) && (
+          {/* A statement's goes once the reader edits or runs it. */}
+          {agentsPart(tab) !== null && (
             <span
               aria-hidden="true"
-              title="Written by an agent. Nothing has run."
+              title={
+                tab.kind === "shown"
+                  ? "Shown by an agent, as the database answered."
+                  : "Written by an agent. Nothing has run."
+              }
               className="badge badge-soft badge-secondary badge-xs"
             >
               agent

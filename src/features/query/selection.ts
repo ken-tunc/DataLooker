@@ -135,6 +135,7 @@ export function useGridSelection(order: string, onSelectRow?: (row: number | nul
     /** The row the range was last stretched to, which is kept in view. */
     focusRow: selection?.focus.row ?? null,
     bounds,
+    select,
     press,
     dragOver,
     selectForMenu,

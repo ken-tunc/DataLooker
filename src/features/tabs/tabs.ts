@@ -1,5 +1,6 @@
 import type { SavedTab } from "../../bindings/SavedTab";
 import type { SavedTabs } from "../../bindings/SavedTabs";
+import type { ShownRows } from "../../bindings/ShownRows";
 import type { Sort } from "../../bindings/Sort";
 
 /** What a table tab keeps besides its identity: how it is being read. */
@@ -40,7 +41,9 @@ export type Tab =
       /** Which of PostgreSQL's overloads of the name, as the tree lists it. */
       arguments: string;
     }
-  | { kind: "diagram"; id: string; title: string; schema: string };
+  | { kind: "diagram"; id: string; title: string; schema: string }
+  /** Rows an agent showed the reader, kept as they were read. */
+  | { kind: "shown"; id: string; title: string; shown: ShownRows };
 
 export type TabsState = { tabs: Tab[]; activeId: string };
 
@@ -123,13 +126,13 @@ const sameTable = (tab: Tab, saved: SavedTab) =>
  * What is kept across a restart. A statement an agent handed over and nobody
  * took up is left out: it was handed over to be run now, not kept. So is a
  * routine's definition or a schema's diagram, which holds nothing of the
- * reader's and is one click away in the tree.
+ * reader's and is one click away in the tree, and so are rows an agent showed,
+ * which are the database's and not written to disk.
  */
 export function toSaved(state: TabsState | undefined): SavedTabs {
-  const kept = (state?.tabs ?? []).flatMap((tab): Exclude<Tab, { kind: "routine" | "diagram" }>[] =>
-    tab.kind === "routine" || tab.kind === "diagram" || (tab.kind === "sql" && tab.fromAgent)
-      ? []
-      : [tab],
+  const kept = (state?.tabs ?? []).filter(
+    (tab): tab is Extract<Tab, { kind: "sql" | "table" }> =>
+      tab.kind === "table" || (tab.kind === "sql" && !tab.fromAgent),
   );
   return {
     tabs: kept.map((tab): SavedTab =>
@@ -206,6 +209,14 @@ export function openDiagramTab(
   if (state && open) return { ...state, activeId: open.id };
 
   return opened(state, { kind: "diagram", id, title: `${schema} diagram`, schema });
+}
+
+export function openShownTab(
+  state: TabsState | undefined,
+  id: string,
+  shown: ShownRows,
+): TabsState {
+  return opened(state, { kind: "shown", id, title: shown.title ?? "Shown rows", shown });
 }
 
 /** Closing the active tab moves to its right neighbour, else its left. */
@@ -484,6 +495,28 @@ if (import.meta.vitest) {
       expect(adoptSql(own, "a")).toBe(own);
       const adopted = adoptSql(handed(), "a");
       expect(adoptSql(adopted, "a")).toBe(adopted);
+    });
+  });
+
+  describe("openShownTab", () => {
+    const shown: ShownRows = {
+      connection_id: "c1",
+      title: null,
+      summary: null,
+      sql: "SELECT 1",
+      result: { columns: [], rows: [], truncated: false, elapsed_ms: 1 },
+      marks: [],
+    };
+
+    it("opens each in a tab of its own, and keeps none across a restart", () => {
+      const first = openShownTab(openSqlTab(undefined, "a", "SELECT 1"), "s1", shown);
+      const both = openShownTab(first, "s2", { ...shown, title: "Refunds" });
+      expect(both.tabs.map((tab) => tab.title)).toEqual(["Query 1", "Shown rows", "Refunds"]);
+      expect(both.activeId).toBe("s2");
+      expect(toSaved(both)).toEqual({
+        tabs: [{ kind: "sql", title: "Query 1", sql: "SELECT 1" }],
+        active: 0,
+      });
     });
   });
 
