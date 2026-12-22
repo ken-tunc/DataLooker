@@ -180,7 +180,8 @@ pub struct Called {
     /// A value for every blank, by its name without the `@`. A string is
     /// quoted as text, which is also how a date is given; a number, a boolean
     /// and null are written as themselves. Where the blank stands for a table,
-    /// a column or an expression, give `{"sql": "…"}`, written in as it is.
+    /// a column or an expression, give `{"sql": "…"}`, written in as it is; so
+    /// too for a number of more than 15 digits, which JSON may round.
     #[serde(default)]
     pub values: BTreeMap<String, serde_json::Value>,
 }
@@ -593,6 +594,11 @@ fn blank_value(name: &str, value: serde_json::Value) -> Result<BlankValue, AppEr
 
     let (kind, text) = match value {
         Value::String(text) => (ValueType::Text, text),
+        Value::Number(number) if may_be_rounded(&number) => {
+            return Err(AppError::Validation(format!(
+                "@{name}: JSON may have rounded this number; give {{\"sql\": \"…\"}} with its digits"
+            )))
+        }
         Value::Number(number) => (ValueType::Number, number.to_string()),
         Value::Bool(yes) => (ValueType::Boolean, yes.to_string()),
         Value::Null => (ValueType::Null, String::new()),
@@ -603,6 +609,19 @@ fn blank_value(name: &str, value: serde_json::Value) -> Result<BlankValue, AppEr
         Value::Object(_) | Value::Array(_) => return Err(not_a_value(name)),
     };
     Ok(BlankValue { kind, text })
+}
+
+/// An integer that fits 64 bits is read exactly; anything else is read as an
+/// `f64`, whose digits are sure only up to the fifteenth.
+fn may_be_rounded(number: &serde_json::Number) -> bool {
+    if !number.is_f64() {
+        return false;
+    }
+    let text = number.to_string();
+    let mantissa = text.split(['e', 'E']).next().unwrap_or_default();
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    // The digits may be few because the rest were rounded away to zeros.
+    digits.trim_matches('0').len() > 15 || number.as_f64().is_some_and(|n| n.abs() >= 1e15)
 }
 
 fn not_a_value(name: &str) -> AppError {
@@ -897,6 +916,23 @@ mod tests {
             json!({"raw": "x"}),
         ] {
             assert!(blank_value("v", other.clone()).is_err(), "{other}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_number_json_may_have_rounded() {
+        let read = |text: &str| blank_value("v", serde_json::from_str(text).unwrap());
+
+        for exact in ["18446744073709551615", "-0.1", "1234567890.12345", "1e-20"] {
+            assert!(read(exact).is_ok(), "{exact}");
+        }
+        for rounded in [
+            "123456789012345678901",
+            "100000000000000000001",
+            "1234567890123456.78",
+            "0.12345678901234567890",
+        ] {
+            assert!(read(rounded).is_err(), "{rounded}");
         }
     }
 
