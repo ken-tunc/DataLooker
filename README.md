@@ -32,6 +32,9 @@ A PostgreSQL and BigQuery client for macOS, built with Tauri 2, Rust and React 1
   read-only statements on the connections you open to them. Share the cells you selected to
   ask about them, and an agent can open rows in a tab with the ones that matter marked.
   Anything that writes is handed to you to run.
+- **Trying a change** — run a PostgreSQL `INSERT`, `UPDATE` or `DELETE` of yours or an
+  agent's and roll it back, to see each row before and after and what its triggers and
+  foreign keys would touch.
 
 ## Keyboard
 

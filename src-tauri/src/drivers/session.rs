@@ -11,7 +11,7 @@ use crate::drivers::bigquery::{BigQuerySession, Estimate};
 use crate::drivers::postgres::{Edits, Plan, PostgresSession};
 use crate::drivers::{
     Column, Index, Preview, QueryPlan, QueryResult, Risk, SchemaDiagram, SchemaTree,
-    TableDefinition, TableKeys, TablePage, TableShape, TransactionState,
+    TableDefinition, TableKeys, TablePage, TableShape, TransactionState, Trial,
 };
 use crate::error::AppError;
 use crate::secrets::SecretStore;
@@ -125,6 +125,19 @@ impl Session {
         match self {
             Session::Postgres(session) => session.explain(statement, cancel).await,
             Session::BigQuery(_) => Err(not_yet("explain a query")),
+        }
+    }
+
+    /// Carries out a statement that changes rows and takes it back, to say what
+    /// it would change.
+    pub async fn try_change(
+        &self,
+        sql: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Trial, AppError> {
+        match self {
+            Session::Postgres(session) => session.try_change(sql, cancel).await,
+            Session::BigQuery(_) => Err(not_yet("try a change")),
         }
     }
 

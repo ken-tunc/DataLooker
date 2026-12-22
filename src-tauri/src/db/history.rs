@@ -23,7 +23,8 @@ pub struct HistoryEntry {
 }
 
 /// An agent's statement still ran against the reader's database. A handoff did
-/// not run: an agent gave it to the reader, whose run of it is their own.
+/// not run: an agent gave it to the reader, whose run of it is their own. A
+/// trial is the reader's, ran and was rolled back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export, export_to = "../../src/bindings/")]
@@ -31,6 +32,7 @@ pub enum Source {
     Reader,
     Agent,
     Handoff,
+    Trial,
 }
 
 impl Source {
@@ -39,6 +41,7 @@ impl Source {
             Source::Reader => "reader",
             Source::Agent => "agent",
             Source::Handoff => "handoff",
+            Source::Trial => "trial",
         }
     }
 
@@ -46,6 +49,7 @@ impl Source {
         match written {
             "agent" => Source::Agent,
             "handoff" => Source::Handoff,
+            "trial" => Source::Trial,
             _ => Source::Reader,
         }
     }

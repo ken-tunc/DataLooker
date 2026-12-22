@@ -12,7 +12,7 @@ use crate::commands::{
 use crate::db::history::HistoryEntry;
 use crate::drivers::bigquery::Estimate;
 use crate::drivers::session::Whose;
-use crate::drivers::{QueryPlan, QueryResult, Risk, TransactionState};
+use crate::drivers::{QueryPlan, QueryResult, Risk, TransactionState, Trial};
 use crate::error::AppError;
 
 #[tauri::command]
@@ -38,6 +38,15 @@ pub async fn explain_query(
     app: State<'_, Arc<App>>,
 ) -> Result<QueryPlan, AppError> {
     app.explain_query(&args.connection_id, &args.sql, args.analyze, &args.query_id)
+        .await
+}
+
+#[tauri::command]
+pub async fn try_change(
+    args: ExecuteQueryArgs,
+    app: State<'_, Arc<App>>,
+) -> Result<Trial, AppError> {
+    app.try_change(&args.connection_id, &args.sql, &args.query_id)
         .await
 }
 

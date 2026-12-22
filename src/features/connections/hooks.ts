@@ -26,6 +26,10 @@ export function useDriver(connectionId: string): DriverKind | undefined {
   return useConnections().data?.find(({ id }) => id === connectionId)?.config.kind;
 }
 
+export function useProduction(connectionId: string): boolean {
+  return useConnections().data?.find(({ id }) => id === connectionId)?.production ?? false;
+}
+
 export function useSaveConnection() {
   const queryClient = useQueryClient();
   return useMutation({

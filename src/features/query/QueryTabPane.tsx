@@ -14,6 +14,8 @@ import { useSchemaTree } from "../schema-tree/hooks";
 import { type QualifiedName, tablesNamed, written } from "../sql-editor/jump";
 import type { EditorHandle, Scope, Target } from "../sql-editor/SqlEditor";
 import { PlanView, type Shape } from "../query-plan/PlanView";
+import { TrialDialog } from "../query-trial/TrialDialog";
+import { TrialView } from "../query-trial/TrialView";
 import { Results } from "./Results";
 import { said } from "./said";
 import { RiskDialog } from "./RiskDialog";
@@ -57,8 +59,8 @@ export function QueryTabPane({
   const { show } = useToast();
   const tree = useSchemaTree(connectionId);
   const [saving, setSaving] = useState(false);
-  // Only PostgreSQL says how it would run a statement.
-  const explains = useDriver(connectionId) === "postgres";
+  // Only PostgreSQL says how it would run a statement, or takes one back.
+  const postgres = useDriver(connectionId) === "postgres";
   const outcome = run.isSuccess ? run.data : null;
   // A failed plan rejects; a failed statement stops a run that may have
   // results from the ones before it.
@@ -71,7 +73,9 @@ export function QueryTabPane({
       : "";
   const [planShape, setPlanShape] = useState<Shape>("table");
   const [asking, setAsking] = useState<{ statements: string[]; risks: Risk[] } | null>(null);
-  // A plan needs no asking: it is made where nothing it does is kept.
+  const [trying, setTrying] = useState<string | null>(null);
+  // A plan needs no asking: it is made where nothing it does is kept. A trial
+  // asks for itself.
   const check = useMutation({
     // Statement by statement, since that is how they run: asked of the whole,
     // a typo in a later one would leave the text unparsed and an earlier
@@ -93,10 +97,13 @@ export function QueryTabPane({
     onRun();
   }
 
-  /** What runs, or is explained, is the selection, the statement under the cursor, or all of it. */
-  async function submit(scope: Scope, explain: "plan" | "analyze" | null = null) {
-    if (explain !== null && !explains) return;
-    if (busy || asking || resolving.current) return;
+  /**
+   * What runs, or is explained or tried, is the selection, the statement under
+   * the cursor, or all of it.
+   */
+  async function submit(scope: Scope, as: "rows" | "plan" | "analyze" | "trial" = "rows") {
+    if (as !== "rows" && !postgres) return;
+    if (busy || asking || trying !== null || resolving.current) return;
     let target: Target | null | undefined;
     resolving.current = true;
     try {
@@ -108,13 +115,18 @@ export function QueryTabPane({
       resolving.current = false;
     }
     if (!target) return;
-    if (explain === null) check.mutate(target);
-    else if (target.statements.length > 1) {
-      show("A plan is of one statement: select it, or put the cursor in it.", "info");
-    } else {
-      check.reset();
-      start({ kind: "plan", sql: target.text, analyze: explain === "analyze" });
+    if (as === "rows") {
+      check.mutate(target);
+      return;
     }
+    if (target.statements.length > 1) {
+      const what = as === "trial" ? "A trial" : "A plan";
+      show(`${what} is of one statement: select it, or put the cursor in it.`, "info");
+      return;
+    }
+    check.reset();
+    if (as === "trial") setTrying(target.text);
+    else start({ kind: "plan", sql: target.text, analyze: as === "analyze" });
   }
 
   /** Several matches go to the palette: the search path decides, not the tree. */
@@ -160,7 +172,7 @@ export function QueryTabPane({
           <span>all</span>
           <Keys keys="⇧⌘Enter" size="xs" />
         </span>
-        {explains && (
+        {postgres && (
           <div className="join">
             <button
               type="button"
@@ -181,6 +193,17 @@ export function QueryTabPane({
               Analyze
             </button>
           </div>
+        )}
+        {postgres && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={sql.trim() === "" || busy}
+            title="Run an INSERT, UPDATE or DELETE, show the rows it changes, and roll it back"
+            onClick={() => void submit("statement", "trial")}
+          >
+            Try
+          </button>
         )}
         <button
           type="button"
@@ -237,6 +260,15 @@ export function QueryTabPane({
         />
       )}
 
+      {trying !== null && !hidden && (
+        <TrialDialog
+          connectionId={connectionId}
+          sql={trying}
+          onTry={() => start({ kind: "trial", sql: trying })}
+          onClose={() => setTrying(null)}
+        />
+      )}
+
       {saving && <TemplateFormDialog template={null} sql={sql} onClose={() => setSaving(false)} />}
 
       <div className="min-h-24 flex-1 basis-0">
@@ -247,6 +279,8 @@ export function QueryTabPane({
             shape={planShape}
             onShapeChange={setPlanShape}
           />
+        ) : outcome?.kind === "trial" ? (
+          <TrialView key={run.submittedAt} trial={outcome.trial} connectionId={connectionId} />
         ) : outcome ? (
           <Results key={run.submittedAt} ran={outcome} connectionId={connectionId} />
         ) : (
@@ -274,6 +308,14 @@ function Status({
   if (!outcome) return null;
   if (outcome.kind === "plan") {
     return <span className="text-muted text-sm">{outcome.plan.elapsed_ms} ms</span>;
+  }
+  if (outcome.kind === "trial") {
+    return (
+      <span className="text-muted flex gap-3 text-sm">
+        <span>Rolled back</span>
+        <span>{outcome.trial.elapsed_ms} ms</span>
+      </span>
+    );
   }
   const { statements, results } = outcome;
   const [only] = results;

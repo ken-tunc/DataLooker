@@ -89,6 +89,54 @@ pub struct QueryPlan {
     pub elapsed_ms: u32,
 }
 
+/// What a statement would change, found by carrying it out and rolling it back.
+#[derive(Debug, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings/")]
+pub struct Trial {
+    pub schema: String,
+    pub table: String,
+    pub columns: Vec<QueryColumn>,
+    pub primary_key: Vec<String>,
+    /// Places in `columns` that some updated row changed, shown or not.
+    pub changed_columns: Vec<u32>,
+    /// The first of them; the counts are of all.
+    pub rows: Vec<TriedRow>,
+    pub inserted: u32,
+    /// Those `unchanged` included.
+    pub updated: u32,
+    /// Updated to the values they already had.
+    pub unchanged: u32,
+    pub deleted: u32,
+    /// What was written beyond those rows: by a trigger, a foreign key's
+    /// action, or a `WITH` of the statement's own.
+    pub also: Vec<TableWrites>,
+    pub elapsed_ms: u32,
+}
+
+/// No `before` for a row that would be added, and no `after` for one that
+/// would be deleted.
+#[derive(Debug, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings/")]
+pub struct TriedRow {
+    #[ts(type = "Array<unknown> | null")]
+    pub before: Option<Vec<serde_json::Value>>,
+    #[ts(type = "Array<unknown> | null")]
+    pub after: Option<Vec<serde_json::Value>>,
+    /// Places in the columns where the two differ. Said here because two
+    /// values may differ and still cross as the same JSON.
+    pub changed: Vec<u32>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/bindings/")]
+pub struct TableWrites {
+    pub schema: String,
+    pub table: String,
+    pub inserted: u32,
+    pub updated: u32,
+    pub deleted: u32,
+}
+
 #[derive(Debug, Serialize, TS)]
 #[ts(export, export_to = "../../src/bindings/")]
 pub struct SchemaTree {
