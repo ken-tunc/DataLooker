@@ -22,7 +22,8 @@ A PostgreSQL and BigQuery client for macOS, built with Tauri 2, Rust and React 1
 - **Plans** — see a PostgreSQL plan as a tree or a graph, with slow steps and bad estimates
   pointed out. Analyzing a statement never keeps what it wrote.
 - **Safety** — a `DROP`, a `TRUNCATE`, or a PostgreSQL `UPDATE` or `DELETE` without a
-  `WHERE` asks before it runs, and on a connection marked production every write does.
+  `WHERE` asks before it runs, and on a connection marked production every statement you
+  run that writes does.
 - **History and templates** — reopen any statement you ran, or keep one with `@name`
   blanks to fill in.
 - **Connections** — passwords stay in the macOS keychain, BigQuery uses your `gcloud`
