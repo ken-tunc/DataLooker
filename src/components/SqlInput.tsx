@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { stepFor } from "../lib/keys";
+import { pointerMoved } from "../lib/pointer";
 
 type Colorizer = (line: string) => string;
 
@@ -232,7 +233,8 @@ export function SqlInput({ label, value, onChange, placeholder, className, sugge
                 className={`flex gap-4 ${index === selected ? "menu-active" : ""}`}
                 // Keep the focus, and the caret, in the input.
                 onMouseDown={(event) => event.preventDefault()}
-                onMouseEnter={() => {
+                onMouseMove={(event) => {
+                  if (!pointerMoved(event)) return;
                   setActive(index);
                   setMoved(true);
                 }}

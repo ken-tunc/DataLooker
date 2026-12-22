@@ -92,6 +92,23 @@ export function stubIpc(replies: Replies): Ipc {
 }
 
 /**
+ * Follows which list option the browser last reported the pointer over, or
+ * null. It reports a pointer at rest some time after redrawing what is under
+ * it, so a test about one has to wait for that rather than for the drawing.
+ */
+export function followPointer(): () => Element | null {
+  let over: Element | null = null;
+  document.addEventListener(
+    "mouseover",
+    (event) => {
+      over = (event.target as Element).closest('[role="option"]');
+    },
+    { capture: true },
+  );
+  return () => over;
+}
+
+/**
  * A stand-in for `split_statements` that splits at every `;`, which is all a
  * test's statements need: the grammar is the backend's, and tested there.
  */

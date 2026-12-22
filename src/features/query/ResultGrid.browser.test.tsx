@@ -44,9 +44,11 @@ describe("ResultGrid", () => {
     const screen = await grid();
     const cell = screen.getByText(/^\{"customer"/);
 
-    await cell.click();
+    // Reached by the keyboard: a pointer resting on the cell opens the view
+    // too, and Space would then close it.
+    await screen.getByText("1", { exact: true }).click();
     await expect.element(screen.getByRole("grid")).toHaveFocus();
-    await userEvent.keyboard(" ");
+    await userEvent.keyboard("{ArrowRight} ");
 
     const peek = screen.getByRole("tooltip");
     await expect.element(peek).toBeVisible();
