@@ -107,6 +107,45 @@ describe("the notes agents suggest", () => {
     await screen.getByRole("button", { name: "Delete" }).click();
     await expect.element(screen.getByText("No notes yet.")).toBeVisible();
   });
+
+  it("name the whole place they are about, however long", async () => {
+    const { screen } = await review(
+      backend([
+        {
+          ...suggested,
+          schema: "analytics_123456789",
+          table: "customer_lifetime_value_monthly",
+          column: "acquisition_channel_status",
+        },
+      ]),
+    );
+    const place = screen.getByText(
+      "analytics_123456789.customer_lifetime_value_monthly.acquisition_channel_status",
+      { exact: true },
+    );
+    await expect.element(place).toBeVisible();
+
+    const { scrollWidth, clientWidth } = place.element();
+    expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+  });
+
+  it("say in the dialog why one could not be kept", async () => {
+    const { screen } = await review({
+      ...backend([suggested]),
+      keep_note: () => {
+        throw { kind: "Conflict", message: "this is already noted there" };
+      },
+    });
+    const dialog = screen.getByRole("dialog", { name: "Notes" });
+
+    await dialog.getByRole("button", { name: "Keep" }).click();
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent("this is already noted there");
+
+    await dialog.getByRole("button", { name: "Edit" }).click();
+    await expect.element(dialog.getByRole("alert")).not.toBeInTheDocument();
+  });
 });
 
 describe("TableNotes", () => {
@@ -114,7 +153,9 @@ describe("TableNotes", () => {
     const ipc = stubIpc(
       backend([kept, { ...kept, id: "n3", table: "orders", note: "Another table's" }]),
     );
-    const screen = await renderApp(<TableNotes connectionId="c1" schema="shop" table="people" />);
+    const screen = await renderApp(
+      <TableNotes connectionId="c1" schema="shop" table="people" hidden={false} />,
+    );
     await expect.element(screen.getByText("One row per household")).toBeVisible();
     expect(screen.getByText("Another table's").elements()).toEqual([]);
 
@@ -144,7 +185,9 @@ describe("TableNotes", () => {
         throw { kind: "Conflict", message: "this is already noted there" };
       },
     });
-    const screen = await renderApp(<TableNotes connectionId="c1" schema="shop" table="people" />);
+    const screen = await renderApp(
+      <TableNotes connectionId="c1" schema="shop" table="people" hidden={false} />,
+    );
 
     await screen.getByRole("button", { name: "Add note" }).click();
     await screen.getByRole("textbox", { name: "Note" }).fill("Before tax");

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import type { TableEdits } from "../../bindings/TableEdits";
@@ -510,6 +511,44 @@ describe("TablePreviewPane showing the structure", () => {
     await expect
       .poll(() => askedOfTheServer(ipc))
       .toEqual(["table_definition", "table_definition"]);
+  });
+
+  it("keeps a note half written through a look at the rows", async () => {
+    const ipc = stubIpc({
+      table_shape: shape,
+      preview_table: page,
+      table_definition: definition,
+      list_notes: [],
+      table_columns: [{ name: "name", data_type: "text", nullable: true, comment: null }],
+    });
+    function Pane() {
+      const [view, setView] = useState<Partial<TableTab>>({ shows: "structure" });
+      return (
+        <TablePreviewPane
+          connectionId="c1"
+          tab={{ ...tab, ...view }}
+          hidden={false}
+          onView={(next) => setView((current) => ({ ...current, ...next }))}
+          onOpenRows={() => {}}
+          onUnsaved={() => {}}
+        />
+      );
+    }
+    const screen = await renderApp(<Pane />);
+    await screen.getByRole("button", { name: "Add note" }).click();
+    await screen.getByRole("combobox").selectOptions("name");
+    await screen.getByRole("textbox", { name: "Note" }).fill("As they sign it");
+
+    await screen.getByRole("button", { name: "Rows" }).click();
+    await expect.element(screen.getByText("Ada", { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("textbox", { name: "Note" })).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Structure" }).click();
+
+    await expect
+      .element(screen.getByRole("textbox", { name: "Note" }))
+      .toHaveValue("As they sign it");
+    await expect.element(screen.getByRole("combobox")).toHaveValue("name");
+    expect(ipc.calls.filter(({ command }) => command === "table_columns")).toHaveLength(1);
   });
 
   it("shows what reading the structure complained about", async () => {

@@ -1,6 +1,5 @@
 import { type FormEvent, useState } from "react";
 import type { TableNote } from "../../bindings/TableNote";
-import { useToast } from "../../components/useToast";
 import { describeError } from "../../lib/invoke";
 import { useDeleteNote, useKeepNote } from "./hooks";
 
@@ -11,18 +10,27 @@ type Doing = { kind: "reading" } | { kind: "editing"; text: string } | { kind: "
  * without asking again: it was never theirs.
  */
 export function NoteRow({ note, about }: { note: TableNote; about: string }) {
-  const { show } = useToast();
   const keep = useKeepNote();
   const remove = useDeleteNote();
   const [doing, setDoing] = useState<Doing>({ kind: "reading" });
   const busy = keep.isPending || remove.isPending;
-  const failed = (error: unknown) => show(describeError(error), "error");
+  // Said here rather than in a toast, which a dialog's backdrop covers.
+  const failure = keep.error ?? remove.error;
+
+  function turnTo(next: Doing) {
+    keep.reset();
+    remove.reset();
+    setDoing(next);
+  }
 
   function save(text: string) {
-    keep.mutate(
-      { id: note.id, note: text },
-      { onSuccess: () => setDoing({ kind: "reading" }), onError: failed },
-    );
+    remove.reset();
+    keep.mutate({ id: note.id, note: text }, { onSuccess: () => setDoing({ kind: "reading" }) });
+  }
+
+  function discard() {
+    keep.reset();
+    remove.mutate(note.id);
   }
 
   function submit(event: FormEvent) {
@@ -34,7 +42,7 @@ export function NoteRow({ note, about }: { note: TableNote; about: string }) {
     <li className="list-row items-start px-0 py-2" aria-label={`${about}: ${note.note}`}>
       <div className="list-col-grow flex min-w-0 flex-col gap-1">
         <div className="flex items-center gap-2">
-          <span className="text-muted truncate font-mono text-xs">{about}</span>
+          <span className="text-muted min-w-0 font-mono text-xs wrap-anywhere">{about}</span>
           {!note.approved && (
             <span className="badge badge-soft badge-secondary badge-xs shrink-0">suggested</span>
           )}
@@ -55,7 +63,7 @@ export function NoteRow({ note, about }: { note: TableNote; about: string }) {
                 type="button"
                 className="btn btn-ghost btn-xs"
                 disabled={busy}
-                onClick={() => setDoing({ kind: "reading" })}
+                onClick={() => turnTo({ kind: "reading" })}
               >
                 Cancel
               </button>
@@ -66,6 +74,11 @@ export function NoteRow({ note, about }: { note: TableNote; about: string }) {
         )}
         {!note.approved && note.reason !== null && (
           <p className="text-muted text-sm wrap-anywhere whitespace-pre-wrap">Why: {note.reason}</p>
+        )}
+        {failure && (
+          <div role="alert" className="alert alert-soft alert-error text-sm">
+            <span>{describeError(failure)}</span>
+          </div>
         )}
       </div>
       {doing.kind === "reading" && (
@@ -84,7 +97,7 @@ export function NoteRow({ note, about }: { note: TableNote; about: string }) {
             type="button"
             className="btn btn-ghost btn-xs"
             disabled={busy}
-            onClick={() => setDoing({ kind: "editing", text: note.note })}
+            onClick={() => turnTo({ kind: "editing", text: note.note })}
           >
             Edit
           </button>
@@ -92,11 +105,7 @@ export function NoteRow({ note, about }: { note: TableNote; about: string }) {
             type="button"
             className="btn btn-ghost btn-xs text-error"
             disabled={busy}
-            onClick={() =>
-              note.approved
-                ? setDoing({ kind: "deleting" })
-                : remove.mutate(note.id, { onError: failed })
-            }
+            onClick={() => (note.approved ? turnTo({ kind: "deleting" }) : discard())}
           >
             {note.approved ? "Delete" : "Dismiss"}
           </button>
@@ -105,19 +114,14 @@ export function NoteRow({ note, about }: { note: TableNote; about: string }) {
       {doing.kind === "deleting" && (
         <div className="flex items-center gap-1">
           <span className="text-sm">Delete this note?</span>
-          <button
-            type="button"
-            className="btn btn-error btn-xs"
-            disabled={busy}
-            onClick={() => remove.mutate(note.id, { onError: failed })}
-          >
+          <button type="button" className="btn btn-error btn-xs" disabled={busy} onClick={discard}>
             Delete
           </button>
           <button
             type="button"
             className="btn btn-ghost btn-xs"
             disabled={busy}
-            onClick={() => setDoing({ kind: "reading" })}
+            onClick={() => turnTo({ kind: "reading" })}
           >
             Cancel
           </button>

@@ -18,10 +18,10 @@ type Props = {
  * beside it.
  */
 export function TableStructure(props: Props) {
-  const { connectionId, schema, table } = props;
+  const { connectionId, schema, table, hidden } = props;
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto">
-      <TableNotes connectionId={connectionId} schema={schema} table={table} />
+      <TableNotes connectionId={connectionId} schema={schema} table={table} hidden={hidden} />
       <Definition {...props} />
     </div>
   );

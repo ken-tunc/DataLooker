@@ -93,8 +93,8 @@ impl App {
             reason,
         } = suggested;
         self.open_to_agents(connection_id).await?;
-        let note = worded(note, "a note")?;
-        let reason = worded(reason, "a reason")?;
+        let note = legible(worded(note, "a note")?)?;
+        let reason = legible(worded(reason, "a reason")?)?;
 
         // A name that is not there would be approved and then never read:
         // notes are found by the table's exact name.
@@ -155,6 +155,41 @@ fn worded(text: &str, what: &str) -> Result<String, AppError> {
         )));
     }
     Ok(text.to_string())
+}
+
+/// Refuses what a suggestion could hold without the reader seeing it, or could
+/// show them in another order: they would approve words the next agent reads
+/// and they did not. Joiners and the emoji variation selectors stay, since
+/// ordinary writing needs them.
+fn legible(text: String) -> Result<String, AppError> {
+    let hidden = text.chars().find(|c| {
+        (c.is_control() && !matches!(c, '\n' | '\t'))
+            || matches!(
+                c,
+                '\u{ad}'
+                    | '\u{61c}'
+                    | '\u{115f}'
+                    | '\u{1160}'
+                    | '\u{180e}'
+                    | '\u{200b}'
+                    | '\u{200e}'
+                    | '\u{200f}'
+                    | '\u{2028}'..='\u{202e}'
+                    | '\u{2060}'..='\u{206f}'
+                    | '\u{3164}'
+                    | '\u{feff}'
+                    | '\u{ffa0}'
+                    | '\u{fff9}'..='\u{fffb}'
+                    | '\u{e0000}'..='\u{e0fff}'
+            )
+    });
+    match hidden {
+        Some(c) => Err(AppError::Validation(format!(
+            "U+{:04X} cannot be seen by the reader who judges it; write it without",
+            u32::from(c)
+        ))),
+        None => Ok(text),
+    }
 }
 
 #[cfg(test)]
@@ -273,6 +308,40 @@ mod tests {
                 .unwrap_err();
             assert!(matches!(refused, AppError::Conflict(_)), "{refused}");
         }
+    }
+
+    #[tokio::test]
+    async fn refuses_a_suggestion_with_what_the_reader_could_not_see() {
+        let (app, id) = app_with_connection().await;
+        let suggest = async |note: &str, reason: &str| {
+            app.suggest_note(SuggestedNote {
+                connection_id: &id,
+                schema: "public",
+                table: "customers",
+                column: None,
+                note,
+                reason,
+            })
+            .await
+            .unwrap_err()
+        };
+
+        for hiding in [
+            "Before tax\u{e0041}",
+            "Before\u{200b} tax",
+            "\u{202e}xat",
+            "a\u{1b}[8m",
+        ] {
+            for refused in [
+                suggest(hiding, "Seen").await,
+                suggest("Before tax", hiding).await,
+            ] {
+                assert!(matches!(refused, AppError::Validation(_)), "{refused}");
+            }
+        }
+        // Let through to the server, which is not there.
+        let seen = suggest("税抜き\n❤️ नमस्ते", "The reader said so").await;
+        assert!(!matches!(seen, AppError::Validation(_)), "{seen}");
     }
 
     #[tokio::test]

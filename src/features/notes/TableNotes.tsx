@@ -5,10 +5,16 @@ import { useColumnsOf } from "../schema-tree/hooks";
 import { useAddNote, useNotes } from "./hooks";
 import { NoteRow } from "./NoteRow";
 
-type Props = { connectionId: string; schema: string; table: string };
+type Props = {
+  connectionId: string;
+  schema: string;
+  table: string;
+  /** Off screen, the columns are not read again. */
+  hidden: boolean;
+};
 
 /** What the reader, or an agent they agreed with, knows about one table. */
-export function TableNotes({ connectionId, schema, table }: Props) {
+export function TableNotes({ connectionId, schema, table, hidden }: Props) {
   const notes = useNotes();
   const [adding, setAdding] = useState(false);
   const own = notes.data?.filter(
@@ -33,6 +39,7 @@ export function TableNotes({ connectionId, schema, table }: Props) {
           connectionId={connectionId}
           schema={schema}
           table={table}
+          hidden={hidden}
           onClose={() => setAdding(false)}
         />
       )}
@@ -54,12 +61,18 @@ export function TableNotes({ connectionId, schema, table }: Props) {
 }
 
 /** Mounted only while adding, so the columns are not read until they are needed. */
-function NewNote({ connectionId, schema, table, onClose }: Props & { onClose: () => void }) {
+function NewNote({
+  connectionId,
+  schema,
+  table,
+  hidden,
+  onClose,
+}: Props & { onClose: () => void }) {
   const { show } = useToast();
   const add = useAddNote();
   const [column, setColumn] = useState("");
   const [text, setText] = useState("");
-  const [read] = useColumnsOf(connectionId, [{ schema, table }]).values();
+  const [read] = useColumnsOf(connectionId, hidden ? [] : [{ schema, table }]).values();
   const columns = read?.status === "read" ? read.columns : [];
 
   function submit(event: FormEvent) {
