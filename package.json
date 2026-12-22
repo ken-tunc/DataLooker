@@ -14,30 +14,30 @@
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.5",
-    "@tanstack/react-query": "^5.108.7",
-    "lucide-react": "^1.90.0",
+    "@tanstack/react-query": "^5.108.9",
+    "lucide-react": "^1.94.0",
     "monaco-editor": "^0.58.0",
     "monaco-vim": "^0.4.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "sql-formatter": "^15.10.0"
+    "sql-formatter": "^15.10.1"
   },
   "devDependencies": {
     "@rolldown/plugin-babel": "^0.3.2",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/api": "^2.13.0",
-    "@tauri-apps/cli": "^2.13.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^26.6.12",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "@vitest/browser-playwright": "5.1.2",
     "@vitest/coverage-v8": "5.1.2",
     "babel-plugin-react-compiler": "^1.0.0",
     "daisyui": "^5.8.3",
-    "playwright": "^1.66.0",
+    "playwright": "^1.66.1",
     "tailwindcss": "^4.3.5",
-    "typescript": "~7.0.2",
+    "typescript": "~7.1.2",
     "vite": "catalog:",
     "vite-plus": "catalog:",
     "vitest-browser-react": "^2.3.0"
@@ -45,13 +45,13 @@
   "devEngines": {
     "runtime": {
       "name": "node",
-      "version": "26.15.0",
+      "version": "26.15.1",
       "onFail": "download"
     }
   },
   "engines": {
-    "node": ">=26.15.0",
+    "node": ">=26.15.1",
     "pnpm": ">=12"
   },
-  "packageManager": "pnpm@12.29.0"
+  "packageManager": "pnpm@12.30.1"
 }
