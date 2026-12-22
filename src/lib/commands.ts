@@ -1,3 +1,4 @@
+import type { AddNoteInput } from "../bindings/AddNoteInput";
 import type { PreviewRequest } from "../bindings/PreviewRequest";
 import type { SaveConnectionInput } from "../bindings/SaveConnectionInput";
 import type { SavedTabs } from "../bindings/SavedTabs";
@@ -105,6 +106,25 @@ export function saveTemplate(input: SaveTemplateInput) {
 
 export function deleteTemplate(templateId: string) {
   return invoke("delete_template", { template_id: templateId });
+}
+
+/** Every connection's, with the suggestions that wait on the reader. */
+export function listNotes() {
+  return invoke("list_notes");
+}
+
+/** Resolves to the note's id. */
+export function addNote(input: AddNoteInput) {
+  return invoke("add_note", input);
+}
+
+/** Approves the note, worded as `note`. */
+export function keepNote(noteId: string, note: string) {
+  return invoke("keep_note", { note_id: noteId, note });
+}
+
+export function deleteNote(noteId: string) {
+  return invoke("delete_note", { note_id: noteId });
 }
 
 /** Schemas and their tables, without columns. */

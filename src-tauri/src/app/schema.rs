@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use crate::app::App;
+use crate::db::note::{self, TableNote};
 use crate::drivers::session::Whose;
 use crate::drivers::{Column, Index, SchemaDiagram, SchemaTree, TableDefinition, TableKeys};
 use crate::error::AppError;
@@ -14,6 +15,8 @@ pub struct TableDescription {
     pub keys: TableKeys,
     /// `None` when they could not be read in time.
     pub indexes: Option<Vec<Index>>,
+    /// Only those the reader approved.
+    pub notes: Vec<TableNote>,
 }
 
 impl App {
@@ -67,10 +70,12 @@ impl App {
             let (columns, keys) =
                 tokio::try_join!(session.columns(schema, table), session.keys(schema, table))?;
             let indexes = session.indexes_within(schema, table, INDEXES_WAIT).await?;
+            let notes = note::approved(&self.pool, connection_id, schema, table).await?;
             Ok(TableDescription {
                 columns,
                 keys,
                 indexes,
+                notes,
             })
         })
         .await

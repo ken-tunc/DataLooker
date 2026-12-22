@@ -178,6 +178,12 @@ mistake would be out for good. The other way, an agent opens rows in a tab by na
 statement, never by handing over rows, so what the reader judges is what the database
 answered.
 
+A note says what a table's schema does not. It is kept in `meta.db`, never as a comment in
+the database, which DataLooker only reads for an agent. An agent only suggests one, and no
+agent is given it before the reader keeps it: a suggestion can rest on what the data said,
+and approval is what stops a row from instructing the next agent. A suggestion does not
+bring the window forward; it waits to be looked at.
+
 ## Processes
 
 A connection's command, `go install`, and the lookup of a language server all go through

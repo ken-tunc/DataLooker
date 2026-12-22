@@ -7,6 +7,7 @@ import {
   saveConnection,
   testConnection,
 } from "../../lib/commands";
+import { noteKeys } from "../notes/keys";
 import { schemaKeys } from "../schema-tree/keys";
 import { transactionKeys } from "../transaction/keys";
 import type { DriverKind } from "./driver";
@@ -80,7 +81,12 @@ export function useDeleteConnection() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: deleteConnection,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: connectionKeys.all }),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: connectionKeys.all }),
+        // A connection's notes are deleted with it.
+        queryClient.invalidateQueries({ queryKey: noteKeys.all }),
+      ]),
   });
 }
 
