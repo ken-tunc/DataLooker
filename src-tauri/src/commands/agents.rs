@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
 use tauri::{AppHandle, Manager, State};
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::broadcast::{error::RecvError, Receiver};
 
 use crate::app::agents::AgentAccess;
+use crate::app::sharing::{SharedCells, SharedSummary};
 use crate::app::App;
-use crate::commands::{agent_handoff, AgentAccessArgs};
+use crate::commands::{agent_handoff, agent_shown, AgentAccessArgs};
 use crate::error::AppError;
 
 #[tauri::command]
@@ -21,15 +22,41 @@ pub async fn set_agent_access(
     app.set_agent_access(args.enabled).await
 }
 
-/// Turns each statement an agent hands over into a window event, and brings
-/// the window forward: the agent's reader is usually in another app.
+#[tauri::command]
+pub async fn share_cells(args: SharedCells, app: State<'_, Arc<App>>) -> Result<(), AppError> {
+    app.share_cells(args).await
+}
+
+#[tauri::command]
+pub async fn shared_cells(app: State<'_, Arc<App>>) -> Result<Option<SharedSummary>, AppError> {
+    app.shared_summary().await
+}
+
+#[tauri::command]
+pub async fn stop_sharing(app: State<'_, Arc<App>>) -> Result<(), AppError> {
+    app.stop_sharing();
+    Ok(())
+}
+
+/// Turns each tab an agent opens, on a statement or on rows, into a window
+/// event.
 pub fn forward_handoffs(handle: AppHandle, app: &App) {
-    let mut handoffs = app.handoffs();
+    forward(handle.clone(), app.handoffs(), agent_handoff::emit);
+    forward(handle, app.shown(), agent_shown::emit);
+}
+
+/// Brings the window forward with each: the agent's reader is usually in
+/// another app.
+fn forward<T: Clone + Send + 'static>(
+    handle: AppHandle,
+    mut opened: Receiver<T>,
+    emit: fn(&AppHandle, T),
+) {
     tauri::async_runtime::spawn(async move {
         loop {
-            match handoffs.recv().await {
-                Ok(handoff) => {
-                    agent_handoff::emit(&handle, handoff);
+            match opened.recv().await {
+                Ok(payload) => {
+                    emit(&handle, payload);
                     if let Some(window) = handle.get_webview_window("main") {
                         // Each is a nicety; the tab is open either way.
                         let _ = window.unminimize();

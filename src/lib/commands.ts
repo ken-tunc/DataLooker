@@ -3,6 +3,7 @@ import type { FillTemplateArgs } from "../bindings/FillTemplateArgs";
 import type { SaveConnectionInput } from "../bindings/SaveConnectionInput";
 import type { SavedTabs } from "../bindings/SavedTabs";
 import type { SaveTemplateInput } from "../bindings/SaveTemplateInput";
+import type { SharedCells } from "../bindings/SharedCells";
 import type { TableEdits } from "../bindings/TableEdits";
 import { invoke } from "./invoke";
 
@@ -195,6 +196,20 @@ export function agentAccess() {
 
 export function setAgentAccess(enabled: boolean) {
   return invoke("set_agent_access", { enabled });
+}
+
+/** Lets agents read these cells, in place of any shared before. */
+export function shareCells(cells: SharedCells) {
+  return invoke("share_cells", cells);
+}
+
+/** What agents can read of the reader's screen now, or null. */
+export function sharedCells() {
+  return invoke("shared_cells");
+}
+
+export function stopSharing() {
+  return invoke("stop_sharing");
 }
 
 export function previewTable(request: PreviewRequest) {

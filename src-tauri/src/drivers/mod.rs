@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::AppError;
 use ts_rs::TS;
 
-#[derive(Debug, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../src/bindings/")]
 pub struct QueryColumn {
     pub name: String,
@@ -20,7 +20,7 @@ pub struct QueryColumn {
     pub instant: bool,
 }
 
-#[derive(Debug, Serialize, TS)]
+#[derive(Clone, Debug, Serialize, TS)]
 #[ts(export, export_to = "../../src/bindings/")]
 pub struct QueryResult {
     pub columns: Vec<QueryColumn>,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { ConnectionRecord } from "../../bindings/ConnectionRecord";
+import type { SharedSummary } from "../../bindings/SharedSummary";
 import { type Replies, renderApp, stubIpc } from "../../test/harness";
 import { AgentAccess } from "./AgentAccess";
 
@@ -61,6 +62,26 @@ describe("AgentAccess", () => {
     });
 
     await expect.element(screen.getByText(/^No connection is open to agents\./)).toBeVisible();
+  });
+
+  it("names what is shared, and takes it back", async () => {
+    let shared: SharedSummary | null = { connection_id: "id-1", rows: 2, columns: ["id", "total"] };
+    const { ipc, screen } = await agents({
+      agent_access: open,
+      list_connections: [shop],
+      shared_cells: () => shared,
+      stop_sharing: () => {
+        shared = null;
+        return null;
+      },
+    });
+    const line = screen.getByText("Shared with agents: 2 rows from Shop (id, total)");
+    await expect.element(line).toBeVisible();
+
+    await screen.getByRole("button", { name: "Stop sharing" }).click();
+
+    await expect.element(line).not.toBeInTheDocument();
+    expect(ipc.calls.some(({ command }) => command === "stop_sharing")).toBe(true);
   });
 
   it("opens the door and shows what to hand an agent", async () => {

@@ -134,7 +134,11 @@ impl App {
             }
             (Err(e), None) => Err(e),
             (Ok(()), opened) => {
+                let shut = opened.is_none();
                 *self.agents.lock().unwrap() = opened;
+                if shut {
+                    self.stop_sharing();
+                }
                 Ok(port)
             }
         }

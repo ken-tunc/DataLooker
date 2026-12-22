@@ -3,6 +3,7 @@
 //! read-only while the copying between it and the editor goes away.
 
 use std::collections::VecDeque;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -32,13 +33,27 @@ pub struct Handoff {
     pub title: Option<String>,
 }
 
-/// The times of the handoffs still inside `WITHIN`, oldest first.
+/// The times of the tabs opened for the reader, handed statements and shown
+/// rows alike, still inside `WITHIN`, oldest first.
 #[derive(Default)]
-pub struct Handed(std::sync::Mutex<VecDeque<Instant>>);
+pub struct Handed(Mutex<VecDeque<Instant>>);
 
 impl Handed {
     /// Counts this one only when it is let through.
-    fn admit(&self, now: Instant) -> bool {
+    pub(super) fn admit(&self, now: Instant) -> bool {
+        let mut handed = self.recent(now);
+        if handed.len() >= AT_MOST {
+            return false;
+        }
+        handed.push_back(now);
+        true
+    }
+
+    pub(super) fn is_full(&self, now: Instant) -> bool {
+        self.recent(now).len() >= AT_MOST
+    }
+
+    fn recent(&self, now: Instant) -> MutexGuard<'_, VecDeque<Instant>> {
         let mut handed = self.0.lock().unwrap();
         while handed
             .front()
@@ -46,12 +61,21 @@ impl Handed {
         {
             handed.pop_front();
         }
-        if handed.len() >= AT_MOST {
-            return false;
-        }
-        handed.push_back(now);
-        true
+        handed
     }
+}
+
+pub(super) fn too_many() -> AppError {
+    AppError::Conflict(format!(
+        "{AT_MOST} tabs have been opened for the reader in the last minute; \
+         wait for them to be read before opening another"
+    ))
+}
+
+/// Nothing when it is blank.
+pub(super) fn tab_title(title: &str) -> Option<String> {
+    let title = title.trim();
+    (!title.is_empty()).then(|| title.chars().take(TITLE).collect())
 }
 
 impl App {
@@ -77,21 +101,14 @@ impl App {
             ));
         }
         if !self.handed.admit(Instant::now()) {
-            return Err(AppError::Conflict(format!(
-                "{AT_MOST} statements have been handed to the reader in the last minute; \
-                 wait for them to be read before handing over another"
-            )));
+            return Err(too_many());
         }
 
-        let title = title
-            .map(str::trim)
-            .filter(|title| !title.is_empty())
-            .map(|title| title.chars().take(TITLE).collect());
         self.handoffs
             .send(Handoff {
                 connection_id: connection_id.to_string(),
                 sql: sql.to_string(),
-                title,
+                title: title.and_then(tab_title),
             })
             .map_err(|_| AppError::NotFound("a window to hand the statement to".into()))?;
 

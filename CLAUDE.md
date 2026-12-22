@@ -171,6 +171,13 @@ blanks is Rust's alone, for the window too: what is a blank and how a value is q
 differ by driver, and a second copy would drift. Templates are two tools rather than one tool
 each, because the blanks depend on the connection.
 
+The reader shares the cells they selected, one selection at a time and in memory only, and
+an agent is told nothing else of what is on their screen. A connection closed to agents
+stays closed here too: the reader is refused with the reason, since a selection made by
+mistake would be out for good. The other way, an agent opens rows in a tab by naming a
+statement, never by handing over rows, so what the reader judges is what the database
+answered.
+
 ## Processes
 
 A connection's command, `go install`, and the lookup of a language server all go through

@@ -1,7 +1,8 @@
 import { type KeyboardEvent, useEffect, useEffectEvent, useState } from "react";
+import type { CellsSource } from "../../bindings/CellsSource";
 import type { QueryResult } from "../../bindings/QueryResult";
 import { useToast } from "../../components/useToast";
-import { saveTextFile } from "../../lib/commands";
+import { saveTextFile, shareCells } from "../../lib/commands";
 import { describeError } from "../../lib/invoke";
 import { useDriver, useTimeZone } from "../connections/hooks";
 import type { ColumnSort } from "./arrange";
@@ -36,7 +37,12 @@ export type Arrangement = {
   rows: unknown[][];
   /** What was searched for, in lower case; empty for nothing. */
   find: string;
+  /** Whether an agent marked the row shown at a place. */
+  marked?: (row: number) => boolean;
 };
+
+/** A row to select and bring into view, again for each new object. */
+export type Reveal = { row: number };
 
 type Props = {
   result: QueryResult;
@@ -46,6 +52,8 @@ type Props = {
   /** Not with `editing`, which names a row by its place in `result`. */
   arrangement?: Arrangement;
   editing?: GridEditing;
+  /** Whether the reader is adding the row, so that the table does not hold it. */
+  isNew?: (row: number) => boolean;
   /** Where the rows' foreign keys lead, if they are one table's. */
   relations?: GridRelations;
   /** Told which row holds the selected cell, for whatever acts on a row. */
@@ -54,6 +62,11 @@ type Props = {
   connectionId: string;
   /** The table the rows are, if they are one table's. */
   table?: InsertTarget;
+  /** The point in UTC the table was read as of, or null for now. */
+  asOf?: string | null;
+  /** The statement the rows answer, if they are not a table's. */
+  statement?: string;
+  reveal?: Reveal | null;
   /** What a saved file is called unless the reader says otherwise. */
   fileName?: string;
 };
@@ -64,10 +77,14 @@ export function ResultGrid({
   onSortColumn,
   arrangement,
   editing,
+  isNew,
   relations,
   onSelectRow,
   connectionId,
   table,
+  asOf = null,
+  statement,
+  reveal = null,
   fileName = "result",
 }: Props) {
   // State, not a ref: React attaches a parent's ref after its children's
@@ -99,6 +116,14 @@ export function ResultGrid({
     scroller?.scrollTo({ top: 0 });
   });
   useEffect(() => toTop(), [order]);
+
+  // After the effect above, which a new order runs too.
+  const bringForward = useEffectEvent(({ row }: Reveal) => {
+    selection.select({ row, column: 0 });
+  });
+  useEffect(() => {
+    if (reveal) bringForward(reveal);
+  }, [reveal]);
 
   function valueAt({ row, column }: Cell): unknown {
     const pending = editing?.pendingValue(row, result.columns[column]?.name ?? "");
@@ -158,6 +183,31 @@ export function ResultGrid({
       .catch((error: unknown) => show(`Not copied: ${describeError(error)}`, "error"));
   }
 
+  const source: CellsSource | null = table
+    ? { kind: "table", ...table, as_of: asOf }
+    : statement === undefined
+      ? null
+      : { kind: "statement", sql: statement };
+
+  async function share(from: CellsSource) {
+    if (!selection.bounds) return;
+    const { top } = selection.bounds;
+    const { columns, rows: cells, typed } = blockOf(selection.bounds);
+    try {
+      await shareCells({
+        connection_id: connectionId,
+        source: from,
+        columns,
+        rows: cells,
+        unsaved: typed?.some((row, offset) => row.includes(true) || isNew?.(top + offset)) ?? false,
+      });
+      const count = `${cells.length} ${cells.length === 1 ? "row" : "rows"}`;
+      show(`Shared ${count} with agents. Ask yours about what you shared.`, "success");
+    } catch (error) {
+      show(`Not shared: ${describeError(error)}`, "error");
+    }
+  }
+
   async function save(extension: "csv" | "json") {
     const saved = blockOf(null);
     try {
@@ -211,6 +261,9 @@ export function ResultGrid({
     { label: "Copy as Markdown", run: () => copy("markdown") },
     { label: "Copy as JSON", run: () => copy("json") },
     ...(insertInto ? [{ label: "Copy as INSERT", run: () => copy("insert") }] : []),
+    ...(source
+      ? ["divider" as const, { label: "Share with agents", run: () => void share(source) }]
+      : []),
     "divider",
     { label: "Save all as CSV…", run: () => void save("csv") },
     { label: "Save all as JSON…", run: () => void save("json") },
@@ -290,6 +343,8 @@ export function ResultGrid({
             peek={peek}
             editing={editing}
             find={arrangement?.find ?? ""}
+            marked={arrangement?.marked}
+            reveal={reveal}
             onMenu={openMenu}
             onFollow={relations && follow}
           />

@@ -12,6 +12,7 @@ pub mod preview;
 mod query;
 mod risks;
 mod schema;
+pub mod sharing;
 pub mod shell;
 pub mod statements;
 pub mod syntax;
@@ -34,6 +35,7 @@ use crate::shell::{ShellExit, ShellRegistry};
 use completion::Catalogs;
 use handoffs::{Handed, Handoff};
 use query::QueryRegistry;
+use sharing::{SharedCells, ShownRows};
 
 /// Room for a busy listener, not a backlog.
 const EXITS_HELD: usize = 16;
@@ -66,7 +68,10 @@ pub struct App {
     catalogs: Catalogs,
     agents: std::sync::Mutex<Option<Listening>>,
     handoffs: broadcast::Sender<Handoff>,
+    shown: broadcast::Sender<ShownRows>,
     handed: Handed,
+    /// The cells the reader last shared with agents.
+    shared: std::sync::Mutex<Option<SharedCells>>,
     /// Held across opening or shutting: two at once could each stop what the
     /// other started, leaving a server nothing holds.
     turning: tokio::sync::Mutex<()>,
@@ -92,7 +97,9 @@ impl App {
             catalogs: Catalogs::default(),
             agents: std::sync::Mutex::new(None),
             handoffs: broadcast::channel(HANDOFFS_HELD).0,
+            shown: broadcast::channel(HANDOFFS_HELD).0,
             handed: Handed::default(),
+            shared: std::sync::Mutex::new(None),
             turning: tokio::sync::Mutex::new(()),
             making: std::sync::Mutex::new(()),
         }

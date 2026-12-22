@@ -3,6 +3,7 @@ import { userEvent } from "vite-plus/test/browser";
 import type { QueryResult } from "../../bindings/QueryResult";
 import { renderApp, stubIpc } from "../../test/harness";
 import { Results } from "./Results";
+import { StatementRows } from "./StatementRows";
 
 const orders: QueryResult = {
   columns: [
@@ -186,5 +187,65 @@ describe("a statement's rows", () => {
     await expect.poll(() => ids()[0]).toBe("2");
     expect(grid.element().scrollTop).toBe(0);
     expect(width()).toBe(before);
+  });
+});
+
+describe("the rows an agent marked", () => {
+  const many: QueryResult = {
+    columns: [{ name: "id", type_name: "INT4", instant: false }],
+    rows: Array.from({ length: 300 }, (_, at) => [at + 1]),
+    truncated: false,
+    elapsed_ms: 1,
+  };
+
+  async function marked() {
+    const screen = await renderApp(
+      <div style={{ height: 300, width: 500 }}>
+        <StatementRows
+          result={many}
+          connectionId="c1"
+          statement="SELECT id"
+          marks={[{ rows: [249, 250], note: "Paid twice" }]}
+        />
+      </div>,
+    );
+    const rows = () =>
+      [...screen.getByRole("grid").element().querySelectorAll('[aria-current="true"]')].map(
+        (row) => row.textContent,
+      );
+    return { screen, rows, note: screen.getByRole("button", { name: /Paid twice/ }) };
+  }
+
+  it("are gone to from the note, again after scrolling away", async () => {
+    const { screen, rows, note } = await marked();
+    expect(rows()).toEqual([]);
+
+    await note.click();
+    await expect.poll(rows).toEqual(["250", "251"]);
+    const cell = screen.getByRole("gridcell", { name: "250", exact: true });
+    await expect.element(cell).toHaveAttribute("aria-selected", "true");
+
+    // The selection scrolls to its row from an effect, after the cell is drawn.
+    await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+    screen.getByRole("grid").element().scrollTo({ top: 0 });
+    await expect.poll(rows).toEqual([]);
+    await note.click();
+    await expect.poll(rows).toEqual(["250", "251"]);
+  });
+
+  it("stay marked in another order, and are found past a search that hides them", async () => {
+    const { screen, rows, note } = await marked();
+    const header = screen.getByRole("columnheader").getByRole("button");
+    await header.click();
+    await header.click();
+    const search = screen.getByRole("searchbox", { name: "Search the rows" });
+    await search.fill("17");
+    await expect.element(screen.getByRole("status")).toHaveTextContent("13 of 300 rows");
+    expect(rows()).toEqual([]);
+
+    await note.click();
+
+    await expect.element(search).toHaveValue("");
+    await expect.poll(rows).toEqual(["251", "250"]);
   });
 });

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ShownRowsPane } from "../agents/ShownRowsPane";
 import { QueryTabPane } from "../query/QueryTabPane";
 import { RoutinePane } from "../routine/RoutinePane";
 import { SchemaDiagramPane } from "../schema-diagram/SchemaDiagramPane";
@@ -76,6 +77,13 @@ export function Workspace({ connectionId, tabs, hidden, onFindTable }: Props) {
             schema={tab.schema}
             hidden={hidden || tab.id !== state.activeId}
             onOpenTable={(schema, table) => tabs.openTable(connectionId, schema, table)}
+          />
+        ) : tab.kind === "shown" ? (
+          <ShownRowsPane
+            key={tab.id}
+            shown={tab.shown}
+            hidden={hidden || tab.id !== state.activeId}
+            onOpenQuery={() => tabs.open(connectionId, tab.shown.sql, tab.shown.title ?? undefined)}
           />
         ) : (
           <TablePreviewPane

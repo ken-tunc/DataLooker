@@ -97,6 +97,10 @@ export function TablePreviewPane({
   // the table's shape names them where the driver can read it.
   const [pageColumns, setPageColumns] = useState<readonly QueryColumn[] | null>(null);
   if (page && page.result.columns !== pageColumns) setPageColumns(page.result.columns);
+  // The page on screen is the last one until the next arrives, so its time is
+  // not yet the one asked for.
+  const [readAsOf, setReadAsOf] = useState(tab.asOf);
+  if (page && !preview.isPlaceholderData && readAsOf !== tab.asOf) setReadAsOf(tab.asOf);
   const columns: readonly QueryColumn[] =
     pageColumns ??
     Object.entries(shape.data?.types ?? {}).map(([name, type_name]) => ({
@@ -108,6 +112,7 @@ export function TablePreviewPane({
     shown,
     pageEditable,
     grid,
+    isNew,
     pending,
     commit,
     selectRow,
@@ -331,9 +336,11 @@ export function TablePreviewPane({
                 onSortColumn={sortBy}
                 onSelectRow={selectRow}
                 editing={grid}
+                isNew={isNew}
                 relations={keys.data && gridRelations(keys.data, shown.columns, onOpenRows)}
                 connectionId={connectionId}
                 table={{ schema: tab.schema, table: tab.table }}
+                asOf={readAsOf}
                 fileName={tab.table}
               />
             ) : (

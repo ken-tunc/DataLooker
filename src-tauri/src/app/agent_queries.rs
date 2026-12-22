@@ -12,7 +12,7 @@ use crate::error::AppError;
 
 /// Only an agent's results are cut short: a reader scrolls, an agent reads it
 /// all into its context.
-const ROWS: usize = 1_000;
+pub(super) const ROWS: usize = 1_000;
 
 /// The reader's statements have no limit because they can cancel; nobody is
 /// watching an agent's.
@@ -28,13 +28,17 @@ impl App {
     /// Refuses a connection the reader has not opened to agents, in the same
     /// words as one that does not exist, so an agent cannot tell which it is.
     pub(super) async fn open_to_agents(&self, connection_id: &str) -> Result<(), AppError> {
-        let found = connection::find_by_id(&self.pool, connection_id).await?;
-        if found.is_some_and(|record| record.open_to_agents) {
+        if self.is_open_to_agents(connection_id).await? {
             return Ok(());
         }
         Err(AppError::NotFound(format!(
             "no connection {connection_id} is open to agents; the reader opens one by editing it"
         )))
+    }
+
+    pub(super) async fn is_open_to_agents(&self, connection_id: &str) -> Result<bool, AppError> {
+        let found = connection::find_by_id(&self.pool, connection_id).await?;
+        Ok(found.is_some_and(|record| record.open_to_agents))
     }
 
     pub async fn run_agent_query(

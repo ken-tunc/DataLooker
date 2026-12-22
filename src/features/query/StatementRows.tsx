@@ -1,9 +1,10 @@
 import { type KeyboardEvent, useDeferredValue, useRef, useState } from "react";
+import type { Mark } from "../../bindings/Mark";
 import type { QueryResult } from "../../bindings/QueryResult";
 import { useTimeZone } from "../connections/hooks";
 import { type ColumnSort, holdsText, nextSort, sortedOrder } from "./arrange";
 import { rowsInTimeZone } from "./cell";
-import { ResultGrid } from "./ResultGrid";
+import { type Reveal, ResultGrid } from "./ResultGrid";
 
 /**
  * A statement's rows, sorted and searched where they are: all of them are
@@ -13,9 +14,15 @@ import { ResultGrid } from "./ResultGrid";
 export function StatementRows({
   result,
   connectionId,
+  statement,
+  marks = [],
 }: {
   result: QueryResult;
   connectionId: string;
+  /** What the rows answer. */
+  statement: string | undefined;
+  /** The rows an agent points at, by their place in `result`. */
+  marks?: Mark[];
 }) {
   const pane = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -24,12 +31,31 @@ export function StatementRows({
   // The field keeps up with the typing while many rows are read behind it.
   const find = useDeferredValue(search).toLowerCase();
   const timeZone = useTimeZone(connectionId);
+  const [asked, setAsked] = useState<{ place: number } | null>(null);
+  const [reveal, setReveal] = useState<Reveal | null>(null);
 
   // As the grid shows them, so that what is read there is what is found.
   const all = rowsInTimeZone(result, timeZone);
-  const sorted = sort ? sortedOrder(result, sort).map((at) => all[at] ?? []) : all;
-  const rows =
-    find === "" ? sorted : sorted.filter((row) => row.some((cell) => holdsText(cell, find)));
+  const order = sort ? sortedOrder(result, sort) : all.map((_, at) => at);
+  const places =
+    find === "" ? order : order.filter((at) => all[at]?.some((cell) => holdsText(cell, find)));
+  const rows = places.map((at) => all[at] ?? []);
+  const marked = new Set(marks.flatMap((mark) => mark.rows));
+
+  // A row the search leaves out is there to go to only once the cleared search
+  // has been drawn, which is deferred.
+  const askedRow = asked ? places.indexOf(asked.place) : -1;
+  if (asked && askedRow >= 0) {
+    setAsked(null);
+    setReveal({ row: askedRow });
+  }
+
+  function goTo(mark: Mark) {
+    const [place] = mark.rows;
+    if (place === undefined) return;
+    if (!places.includes(place)) setSearch("");
+    setAsked({ place });
+  }
 
   function focusGrid() {
     pane.current?.querySelector<HTMLElement>('[role="grid"]')?.focus();
@@ -55,6 +81,7 @@ export function StatementRows({
 
   return (
     <div ref={pane} className="flex h-full min-h-0 flex-col gap-2" onKeyDown={handleKeyDown}>
+      {marks.length > 0 && <Marks marks={marks} onGoTo={goTo} />}
       {all.length > 0 && (
         <div className="flex shrink-0 items-center gap-3">
           <input
@@ -78,6 +105,8 @@ export function StatementRows({
         <ResultGrid
           result={result}
           connectionId={connectionId}
+          statement={statement}
+          reveal={reveal}
           sort={sort}
           onSortColumn={(column) => setSort(nextSort(sort, column))}
           arrangement={{
@@ -87,9 +116,32 @@ export function StatementRows({
             all,
             rows,
             find,
+            marked: (row) => marked.has(places[row] ?? -1),
           }}
         />
       </div>
     </div>
+  );
+}
+
+/** Why each marked row matters; choosing one goes to the first it marks. */
+function Marks({ marks, onGoTo }: { marks: Mark[]; onGoTo: (mark: Mark) => void }) {
+  return (
+    <ul aria-label="Marked rows" className="max-h-32 shrink-0 overflow-y-auto">
+      {marks.map((mark, index) => (
+        <li key={index}>
+          <button
+            type="button"
+            className="hover:bg-base-200 border-secondary flex w-full cursor-pointer gap-2 border-l-4 px-2 py-1 text-left text-sm"
+            onClick={() => onGoTo(mark)}
+          >
+            <span className="grow">{mark.note}</span>
+            <span className="text-muted shrink-0 tabular-nums">
+              {mark.rows.length} {mark.rows.length === 1 ? "row" : "rows"}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
