@@ -58,7 +58,9 @@ PostgreSQL and BigQuery.
 - **Tables** — rows with filter, sort and paging; the filter completes the table's columns
   and SQL keywords. A PostgreSQL table also shows the
   `CREATE` statement with its comments, indexes and triggers, and one with a primary key
-  can be edited in place. A BigQuery table can be read as it was at any point in its
+  can be edited in place. PostgreSQL's foreign keys are followed both ways: from a cell to
+  the row it references, and from a row's right-click menu to the rows that reference it.
+  A BigQuery table can be read as it was at any point in its
   time-travel window, after showing what the query would scan.
 - **History** — every statement run is logged and can be reopened.
 - **Templates** — statements kept under a name, with `@name` blanks. Using one asks for
@@ -94,6 +96,7 @@ Press ⌘? for this list in the app.
 | ⌘A                | Select every cell                      |
 | ⌘C                | Copy the selected cells                |
 | Space             | Show the selected cell in full         |
+| ⇧⌘D, ⌘-click      | Open the row a foreign key references  |
 | ⌘Backspace        | Set the cell being edited to NULL      |
 | ↑, ↓, ⌃N, ⌃P      | Next / previous node in a plan         |
 | ⌃N, ⌃P            | Next / previous item in a palette      |

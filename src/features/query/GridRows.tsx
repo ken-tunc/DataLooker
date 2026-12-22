@@ -29,6 +29,7 @@ export function GridRows({
   peek,
   editing,
   onMenu,
+  onFollow,
 }: {
   rows: QueryResult["rows"];
   columns: QueryResult["columns"];
@@ -38,6 +39,8 @@ export function GridRows({
   peek: CellPeekState;
   editing?: GridEditing;
   onMenu: (cell: Cell, x: number, y: number) => void;
+  /** Open what the cell's foreign key names. */
+  onFollow?: (cell: Cell) => void;
 }) {
   // State, not a ref, for the same reason as the scroller.
   const [list, setList] = useState<HTMLDivElement | null>(null);
@@ -87,6 +90,7 @@ export function GridRows({
                   onPress={(stretch) => selection.press(at, stretch)}
                   onDrag={() => selection.dragOver(at)}
                   onMenu={(x, y) => onMenu(at, x, y)}
+                  onFollow={onFollow && (() => onFollow(at))}
                   onEdit={editing ? (next) => editing.onEdit(item.index, name, next) : undefined}
                   describedBy={sameCell(peek.shown?.cell ?? null, at) ? peek.id : undefined}
                   onPeek={(anchor) => peek.open(at, anchor)}
@@ -111,6 +115,7 @@ function GridCell({
   onPress,
   onDrag,
   onMenu,
+  onFollow,
   onEdit,
   describedBy,
   onPeek,
@@ -127,6 +132,7 @@ function GridCell({
   onPress: (stretch: boolean) => void;
   onDrag: () => void;
   onMenu: (x: number, y: number) => void;
+  onFollow?: () => void;
   onEdit?: (value: string | null) => void;
   /** The full view's id, while it shows this cell. */
   describedBy: string | undefined;
@@ -190,6 +196,7 @@ function GridCell({
       data-active={active || undefined}
       aria-describedby={describedBy}
       onPointerDown={(event) => event.button === 0 && onPress(event.shiftKey)}
+      onClick={(event) => event.metaKey && !event.shiftKey && onFollow?.()}
       onContextMenu={(event) => {
         event.preventDefault();
         onMenu(event.clientX, event.clientY);

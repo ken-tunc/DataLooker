@@ -84,7 +84,7 @@ export function toInsert(target: InsertTarget, { columns, rows, typed }: Block):
   return `INSERT INTO ${identifier(target.schema)}.${identifier(target.table)} (${names}) VALUES\n${values.join(",\n")};`;
 }
 
-function identifier(name: string): string {
+export function identifier(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
 }
 
@@ -92,7 +92,8 @@ function quoted(text: string): string {
   return `'${text.replaceAll("'", "''")}'`;
 }
 
-function literal(cell: unknown, typeName: string): string {
+/** `cell` as PostgreSQL reads it where a value of its type is expected. */
+export function literal(cell: unknown, typeName: string): string {
   if (cell === null) return "NULL";
   // sqlx names an array `INT4[]`; a column read as text is named `int4[]`.
   const array = typeName.endsWith("[]");

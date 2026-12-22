@@ -70,6 +70,7 @@ async function preview(
       tab={{ ...tab, ...view }}
       hidden={false}
       onView={onView}
+      onOpenRows={() => {}}
       onUnsaved={() => {}}
     />,
   );

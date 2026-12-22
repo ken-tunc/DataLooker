@@ -76,24 +76,26 @@ export function openSqlTab(
 
 /**
  * A table opens once: asking again brings its tab forward, switched to what
- * was asked for.
+ * was asked for. A filter too replaces the tab's own rather than opening
+ * another: two tabs could hold unsaved edits of the same row.
  */
 export function openTableTab(
   state: TabsState | undefined,
   id: string,
   schema: string,
   table: string,
-  shows: TableView["shows"] = "rows",
+  view: Partial<TableView> = {},
 ): TabsState {
+  const asked = { shows: "rows", ...view } as const;
   const open = state?.tabs.find(
     (tab) => tab.kind === "table" && tab.schema === schema && tab.table === table,
   );
-  if (state && open) return setTableView({ ...state, activeId: open.id }, open.id, { shows });
+  if (state && open) return setTableView({ ...state, activeId: open.id }, open.id, asked);
 
-  return opened(state, tableTab(id, schema, table, shows));
+  return opened(state, tableTab(id, schema, table, asked));
 }
 
-function tableTab(id: string, schema: string, table: string, shows: TableView["shows"]): Tab {
+function tableTab(id: string, schema: string, table: string, view: Partial<TableView> = {}): Tab {
   return {
     kind: "table",
     id,
@@ -105,7 +107,8 @@ function tableTab(id: string, schema: string, table: string, shows: TableView["s
     sort: null,
     page: 0,
     asOf: null,
-    shows,
+    shows: "rows",
+    ...view,
     unsaved: false,
   };
 }
@@ -155,7 +158,7 @@ export function restoreTabs(
     if (tab.kind === "sql") return [{ ...tab, id, fromAgent: false }];
     // A table opens once.
     if (state?.tabs.some((open) => sameTable(open, tab))) return [];
-    return [tableTab(id, tab.schema, tab.table, "rows")];
+    return [tableTab(id, tab.schema, tab.table)];
   });
   const first = restored[0];
   if (!first) return state;
@@ -374,12 +377,24 @@ if (import.meta.vitest) {
     });
 
     it("shows what it was asked for, in a new tab and in one already open", () => {
-      const opened = openTableTab(undefined, "t1", "public", "people", "structure");
+      const opened = openTableTab(undefined, "t1", "public", "people", {
+        shows: "structure",
+      });
       expect(opened.tabs[0]).toMatchObject({ shows: "structure" });
 
       const paged = setTableView(opened, "t1", { page: 2, shows: "rows" });
-      const again = openTableTab(paged, "t2", "public", "people", "structure");
+      const again = openTableTab(paged, "t2", "public", "people", { shows: "structure" });
       expect(again.tabs[0]).toMatchObject({ shows: "structure", page: 2 });
+    });
+
+    it("reads the rows it was asked for, in a new tab and in one already open", () => {
+      const opened = openTableTab(undefined, "t1", "public", "people", { filter: "id = 1" });
+      expect(opened.tabs[0]).toMatchObject({ filter: "id = 1", shows: "rows" });
+
+      const elsewhere = setTableView(opened, "t1", { page: 2, shows: "structure" });
+      const again = openTableTab(elsewhere, "t2", "public", "people", { filter: "id = 2" });
+      expect(ids(again)).toEqual(["t1"]);
+      expect(again.tabs[0]).toMatchObject({ filter: "id = 2", shows: "rows", page: 0 });
     });
 
     it("brings an open table forward instead of opening it twice", () => {

@@ -9,8 +9,15 @@ import { useDriver, useTimeZone } from "../connections/hooks";
 import { filterSuggestions } from "./filterWords";
 import { ResultGrid } from "../query/ResultGrid";
 import type { TableView } from "../tabs/tabs";
-import { type TableTab, useRefreshTable, useTablePreview, useTableShape } from "./hooks";
+import {
+  type TableTab,
+  useRefreshTable,
+  useTableKeys,
+  useTablePreview,
+  useTableShape,
+} from "./hooks";
 import { wallClock } from "./pointInTime";
+import { gridRelations } from "./relations";
 import { TableStructure } from "./TableStructure";
 import { TimeTravel } from "./TimeTravel";
 import { useRowEdits } from "./useRowEdits";
@@ -25,11 +32,20 @@ type Props = {
   tab: TableTab;
   hidden: boolean;
   onView: (view: Partial<TableView>) => void;
+  /** Show the rows of a table that a filter picks. */
+  onOpenRows: (schema: string, table: string, filter: string) => void;
   /** Told whenever the pane comes to hold unsaved edits, or stops holding any. */
   onUnsaved: (unsaved: boolean) => void;
 };
 
-export function TablePreviewPane({ connectionId, tab, hidden, onView, onUnsaved }: Props) {
+export function TablePreviewPane({
+  connectionId,
+  tab,
+  hidden,
+  onView,
+  onOpenRows,
+  onUnsaved,
+}: Props) {
   // The rows keep their state while the structure is shown, but are not
   // fetched: the session runs one query at a time, and a page nobody is
   // looking at would hold up the definition that is on screen.
@@ -54,7 +70,20 @@ export function TablePreviewPane({ connectionId, tab, hidden, onView, onUnsaved 
   const { refresh, refreshing } = useRefreshTable(connectionId, tab.schema, tab.table);
   // Applied on submit: half a predicate is a syntax error.
   const [draft, setDraft] = useState(tab.filter);
+  // A foreign key followed from another table sets the filter from outside.
+  const [applied, setApplied] = useState(tab.filter);
+  if (tab.filter !== applied) {
+    setApplied(tab.filter);
+    setDraft(tab.filter);
+  }
   const driver = useDriver(connectionId);
+  // BigQuery's keys are not read.
+  const keys = useTableKeys(
+    connectionId,
+    tab.schema,
+    tab.table,
+    rowsShown && driver === "postgres",
+  );
   // Only BigQuery keeps a table's past.
   const keepsPast = driver === "bigquery";
   const [traveling, setTraveling] = useState(tab.asOf !== null);
@@ -271,6 +300,16 @@ export function TablePreviewPane({ connectionId, tab, hidden, onView, onUnsaved 
             </div>
           )}
 
+          {/* Whatever kept the shape from being read has been said above. */}
+          {keys.isError && !shape.isError && (
+            <div role="alert" className="alert alert-soft alert-error">
+              <span className="text-sm">
+                {describeError(keys.error)} — the rows can still be read, but their foreign keys
+                cannot be followed.
+              </span>
+            </div>
+          )}
+
           {preview.isError && (
             <div role="alert" className="alert alert-soft alert-error">
               <span className="font-mono text-sm">{describeError(preview.error)}</span>
@@ -285,6 +324,7 @@ export function TablePreviewPane({ connectionId, tab, hidden, onView, onUnsaved 
                 onSortColumn={sortBy}
                 onSelectRow={selectRow}
                 editing={grid}
+                relations={keys.data && gridRelations(keys.data, shown.columns, onOpenRows)}
                 connectionId={connectionId}
                 table={{ schema: tab.schema, table: tab.table }}
                 fileName={tab.table}

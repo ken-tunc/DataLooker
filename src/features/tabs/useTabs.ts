@@ -167,10 +167,10 @@ export function useTabs() {
         if (wanted) add(connectionId, (state) => openSqlTab(state, id, sql, title, true));
       });
     },
-    openTable: (connectionId: string, schema: string, table: string, shows?: TableView["shows"]) =>
+    openTable: (connectionId: string, schema: string, table: string, view?: Partial<TableView>) =>
       write(
         connectionId,
-        openTableTab(byConnection[connectionId], crypto.randomUUID(), schema, table, shows),
+        openTableTab(byConnection[connectionId], crypto.randomUUID(), schema, table, view),
       ),
     openRoutine: (connectionId: string, schema: string, name: string, args: string) =>
       write(

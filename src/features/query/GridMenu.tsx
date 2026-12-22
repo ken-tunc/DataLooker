@@ -1,7 +1,10 @@
 import { useEffect, useRef } from "react";
 import { Keys } from "../../components/Keys";
 
-export type MenuItem = { label: string; keys?: string; run: () => void } | "divider";
+export type MenuItem =
+  | { label: string; keys?: string; run: () => void }
+  | { heading: string }
+  | "divider";
 
 /**
  * What can be done with the selected cells. A manual popover: an automatic
@@ -51,14 +54,18 @@ export function GridMenu({
       popover="manual"
       role="menu"
       aria-label="Selected cells"
-      className="menu menu-sm hairline bg-base-200 m-0 w-56 rounded-box border p-1 shadow-lg"
+      className="menu menu-sm hairline bg-base-200 m-0 max-h-[calc(100vh-1rem)] max-w-96 min-w-56 flex-nowrap overflow-y-auto rounded-box border p-1 shadow-lg"
       style={{ inset: "auto", left: at.x, top: at.y }}
     >
       {items.map((item, index) =>
         item === "divider" ? (
           <li key={index} role="separator" className="border-base-content/10 my-1 border-t" />
+        ) : "heading" in item ? (
+          <li key={index} role="presentation" className="menu-title py-1 text-xs">
+            {item.heading}
+          </li>
         ) : (
-          <li key={item.label} role="none">
+          <li key={index} role="none">
             <button
               type="button"
               role="menuitem"
@@ -68,7 +75,9 @@ export function GridMenu({
                 onClose();
               }}
             >
-              {item.label}
+              <span className="truncate" title={item.label}>
+                {item.label}
+              </span>
               {item.keys && <Keys keys={item.keys} size="xs" />}
             </button>
           </li>
