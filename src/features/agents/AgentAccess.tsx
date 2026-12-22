@@ -132,13 +132,13 @@ function SharedNow() {
 
   return (
     <div className="flex items-center gap-2 pt-4 text-sm">
-      <span className="grow truncate" title={names}>
-        Shared with agents: {rows} {rows === 1 ? "row" : "rows"} of {names}
-        {label !== undefined && ` from ${label}`}
+      <span className="line-clamp-2 grow" title={names}>
+        Shared with agents: {rows} {rows === 1 ? "row" : "rows"}
+        {label !== undefined && ` from ${label}`} ({names})
       </span>
       <button
         type="button"
-        className="btn btn-sm"
+        className="btn btn-sm shrink-0"
         disabled={stop.isPending}
         onClick={() =>
           stop.mutate(undefined, { onError: (error) => show(describeError(error), "error") })

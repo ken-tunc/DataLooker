@@ -75,7 +75,7 @@ describe("AgentAccess", () => {
         return null;
       },
     });
-    const line = screen.getByText("Shared with agents: 2 rows of id, total from Shop");
+    const line = screen.getByText("Shared with agents: 2 rows from Shop (id, total)");
     await expect.element(line).toBeVisible();
 
     await screen.getByRole("button", { name: "Stop sharing" }).click();

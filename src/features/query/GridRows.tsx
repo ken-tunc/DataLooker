@@ -9,8 +9,11 @@ import { type Cell, type GridSelection, holds, sameCell } from "./selection";
 
 const ROW_HEIGHT = 28;
 
-/** The bar at the edge, so that the mark is not told by its tint alone. */
-const MARKED = "bg-secondary/15 border-secondary border-l-4";
+/**
+ * The bar at the edge, so that the mark is not told by its tint alone. A
+ * shadow rather than a border, which would move the cells off their columns.
+ */
+const MARKED = "bg-secondary/15 inset-shadow-[4px_0_0_var(--color-secondary)]";
 
 /** What a grid needs to let a cell be written as well as read. */
 export type GridEditing = {
