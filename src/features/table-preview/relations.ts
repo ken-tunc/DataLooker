@@ -20,12 +20,14 @@ export function gridRelations(
     theirs: string[],
     schema: string,
     table: string,
-  ): Related[] {
+  ): Lead[] {
     const filter = matching(row, columns, mine, theirs);
     if (filter === null) return [];
     return [
       {
         label: `${schema}.${table} by ${theirs.join(", ")}`,
+        from: mine.join(", "),
+        filter,
         open: () => open(schema, table, filter),
       },
     ];
@@ -59,9 +61,22 @@ export function gridRelations(
   };
 }
 
-/** One constraint can repeat another, and would lead to the same rows. */
-function distinct(related: Related[]): Related[] {
-  return [...new Map(related.map((one) => [one.label, one])).values()];
+type Lead = Related & { from: string; filter: string };
+
+/**
+ * One constraint can repeat another, and would lead to the same rows. Two that
+ * lead to different rows of one table by the same columns are told apart by the
+ * columns they are read from.
+ */
+function distinct(leads: Lead[]): Related[] {
+  const kept = [
+    ...new Map(leads.map((lead) => [JSON.stringify([lead.label, lead.filter]), lead])).values(),
+  ];
+  return kept.map(({ label, from, open }) => ({
+    label:
+      kept.filter((other) => other.label === label).length > 1 ? `${label} (from ${from})` : label,
+    open,
+  }));
 }
 
 /**
@@ -88,9 +103,19 @@ function matching(
 
 /**
  * A bare `0.1` is a `numeric`, which a `real` column's 0.1 does not equal. In
- * quotes it is read as whatever type the column is.
+ * quotes it is read as whatever type the column is. That fails for a number the
+ * column's type cannot hold, and an `integer` can reference a `numeric`, so an
+ * exact number sent as a string is written bare. The padding of a `char(n)`
+ * means nothing to another, but a `varchar` at the other end would be compared
+ * with it.
  */
 function comparable(value: unknown, typeName: string): string {
+  const exact = /^(int8|numeric)$/i.test(typeName);
+  if (exact && typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value)) return value;
+  // sqlx's name for it; the one-byte `"char"` keeps its quotes.
+  if (typeName === "CHAR" && typeof value === "string") {
+    return literal(value.replace(/ +$/, ""), typeName);
+  }
   if (typeof value === "number" && !Number.isInteger(value)) return `'${value}'`;
   return literal(value, typeName);
 }
@@ -174,6 +199,48 @@ if (import.meta.vitest) {
           r.referenced([1, 42, "eu"], "customer"),
         ),
       ).toHaveLength(1);
+    });
+
+    it("offers both of two keys that share a column and name the same table", () => {
+      const address = (name: string) =>
+        key(["orders", ["tenant", name]], ["addresses", ["tenant", "id"]]);
+      const keys = { foreign_keys: [address("billing"), address("shipping")] };
+      const types = [column("tenant"), column("billing"), column("shipping")];
+      const from = (row: unknown[]) => (r: GridRelations) => r.referenced(row, "tenant");
+
+      expect(opened(keys, from([1, 5, 6]), types)).toEqual([
+        'addresses WHERE "tenant" = 1 AND "id" = 5',
+        'addresses WHERE "tenant" = 1 AND "id" = 6',
+      ]);
+      const relations = gridRelations({ ...keys, referenced_by: [] }, types, () => {});
+      expect(from([1, 5, 6])(relations).map(({ label }) => label)).toEqual([
+        "shop.addresses by tenant, id (from tenant, billing)",
+        "shop.addresses by tenant, id (from tenant, shipping)",
+      ]);
+      expect(from([1, 5, 5])(relations).map(({ label }) => label)).toEqual([
+        "shop.addresses by tenant, id",
+      ]);
+    });
+
+    it("leaves a numeric bare, which an integer column may be too narrow to read", () => {
+      const line = key(["lines", ["order"]], ["orders", ["id"]]);
+      for (const id of ["3000000000", "1.5"]) {
+        expect(
+          opened({ referenced_by: [line] }, (r) => r.referencing([id]), [column("id", "NUMERIC")]),
+        ).toEqual([`lines WHERE "order" = ${id}`]);
+      }
+      expect(
+        opened({ referenced_by: [line] }, (r) => r.referencing(["NaN"]), [column("id", "NUMERIC")]),
+      ).toEqual([`lines WHERE "order" = 'NaN'`]);
+    });
+
+    it("drops the padding of a char(n), which a varchar at the other end does not have", () => {
+      const country = key(["cities", ["country"]], ["countries", ["code"]]);
+      expect(
+        opened({ foreign_keys: [country] }, (r) => r.referenced([" ab  "], "country"), [
+          column("country", "CHAR"),
+        ]),
+      ).toEqual([`countries WHERE "code" = ' ab'`]);
     });
 
     it("quotes a fraction, which bare would be another type than the column's", () => {

@@ -58,7 +58,7 @@ export function ResultGrid({
   // State, not a ref: React attaches a parent's ref after its children's
   // effects have run, so the virtualizer would measure nothing.
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ cell: Cell; x: number; y: number } | null>(null);
   const { show } = useToast();
   const timeZone = useTimeZone(connectionId);
   // Only PostgreSQL's INSERT is written.
@@ -155,7 +155,8 @@ export function ResultGrid({
     }
   }
 
-  function relatedItems(anchor: Cell): MenuItem[] {
+  /** Of the cell under the pointer, which need not be where the range starts. */
+  function relatedItems(cell: Cell): MenuItem[] {
     const section = (heading: string, related: Related[], keys?: string): MenuItem[] =>
       related.length === 0
         ? []
@@ -168,13 +169,18 @@ export function ResultGrid({
             })),
           ];
     const items = [
-      ...section("References", referencedBy(anchor), "⇧⌘D"),
-      ...section("Referenced by", relations?.referencing(rowAsShown(anchor.row)) ?? []),
+      // The keys act on the cell the range starts at.
+      ...section(
+        "References",
+        referencedBy(cell),
+        sameCell(selection.anchor, cell) ? "⇧⌘D" : undefined,
+      ),
+      ...section("Referenced by", relations?.referencing(rowAsShown(cell.row)) ?? []),
     ];
     return items.length === 0 ? [] : ["divider", ...items];
   }
 
-  const menuItems = (): MenuItem[] => [
+  const menuItems = (cell: Cell): MenuItem[] => [
     { label: "Copy", keys: "⌘C", run: () => copy("tsv") },
     { label: "Copy with headers", run: () => copy("headers") },
     { label: "Copy as Markdown", run: () => copy("markdown") },
@@ -183,12 +189,12 @@ export function ResultGrid({
     "divider",
     { label: "Save all as CSV…", run: () => void save("csv") },
     { label: "Save all as JSON…", run: () => void save("json") },
-    ...(selection.anchor ? relatedItems(selection.anchor) : []),
+    ...relatedItems(cell),
   ];
 
   function openMenu(cell: Cell, x: number, y: number) {
     selection.selectForMenu(cell);
-    setMenu({ x, y });
+    setMenu({ cell, x, y });
   }
 
   /** Space shows the selected cell in full, as Quick Look opens a file. */
@@ -273,7 +279,7 @@ export function ResultGrid({
       {menu && (
         <GridMenu
           at={menu}
-          items={menuItems()}
+          items={menuItems(menu.cell)}
           onClose={() => {
             setMenu(null);
             scroller?.focus();

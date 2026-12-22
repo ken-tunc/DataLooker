@@ -55,14 +55,20 @@ macro_rules! foreign_keys_where {
 const OF_SCHEMA: &str = foreign_keys_where!("k.conparentid = 0 AND $1 IN (fn.nspname, tn.nspname)");
 
 /// A partition is asked about as a table of its own, so the copies written for
-/// it are kept, and only those for partitions at the other end are left out.
+/// it are kept, and only those for partitions at the other end are left out:
+/// such a copy is held by the table that holds the key it was made from. That
+/// the other end is a partition does not say so, since a key can name one.
 const FROM_TABLE: &str = foreign_keys_where!(
-    "fn.nspname = $1 AND f.relname = $2 AND (k.conparentid = 0 OR NOT t.relispartition)"
+    "fn.nspname = $1 AND f.relname = $2
+       AND NOT EXISTS (SELECT 1 FROM pg_constraint p
+                        WHERE p.oid = k.conparentid AND p.conrelid = k.conrelid)"
 );
 
 /// As `FROM_TABLE`, from the other end.
 const TO_TABLE: &str = foreign_keys_where!(
-    "tn.nspname = $1 AND t.relname = $2 AND (k.conparentid = 0 OR NOT f.relispartition)"
+    "tn.nspname = $1 AND t.relname = $2
+       AND NOT EXISTS (SELECT 1 FROM pg_constraint p
+                        WHERE p.oid = k.conparentid AND p.confrelid = k.confrelid)"
 );
 
 /// Those with either end in the schema.
@@ -134,11 +140,15 @@ mod live {
                  PARTITION BY RANGE (a)",
             "CREATE TABLE keys_test.people_1 PARTITION OF keys_test.people \
                  FOR VALUES FROM (0) TO (100)",
-            "CREATE TABLE keys_test.visits (at date, pa int, pb int, \
-                 CONSTRAINT visitor FOREIGN KEY (pa, pb) REFERENCES keys_test.people (a, b)) \
+            "CREATE TABLE keys_test.visits (at date, pa int, pb int, qa int, qb int, \
+                 CONSTRAINT visitor FOREIGN KEY (pa, pb) REFERENCES keys_test.people (a, b), \
+                 CONSTRAINT guide FOREIGN KEY (qa, qb) REFERENCES keys_test.people_1 (a, b)) \
                  PARTITION BY RANGE (at)",
             "CREATE TABLE keys_test.visits_2025 PARTITION OF keys_test.visits \
                  FOR VALUES FROM ('2025-01-01') TO ('2026-01-01')",
+            // A partition's own key, which no copy for the whole table stands for.
+            "ALTER TABLE keys_test.visits_2025 ADD CONSTRAINT host \
+                 FOREIGN KEY (pa, qb) REFERENCES keys_test.people (a, b)",
         ] {
             run(&session, statement).await.unwrap();
         }
@@ -175,11 +185,19 @@ mod live {
         assert_eq!(ends(&read[0].foreign_keys), [boss, lives_in]);
         assert_eq!(
             ends(&read[0].referenced_by),
-            [boss, "visits(pa,pb) -> people(a,b)"]
+            [
+                boss,
+                "visits(pa,pb) -> people(a,b)",
+                "visits_2025(pa,qb) -> people(a,b)"
+            ]
         );
         assert_eq!(
             ends(&read[1].foreign_keys),
-            ["visits_2025(pa,pb) -> people(a,b)"]
+            [
+                "visits_2025(qa,qb) -> people_1(a,b)",
+                "visits_2025(pa,qb) -> people(a,b)",
+                "visits_2025(pa,pb) -> people(a,b)"
+            ]
         );
         assert!(read[1].referenced_by.is_empty());
         assert_eq!(ends(&read[2].referenced_by), [lives_in]);
@@ -196,7 +214,9 @@ mod live {
             ends(&partition.referenced_by),
             [
                 "people(boss_a,boss_b) -> people_1(a,b)",
-                "visits(pa,pb) -> people_1(a,b)"
+                "visits(qa,qb) -> people_1(a,b)",
+                "visits(pa,pb) -> people_1(a,b)",
+                "visits_2025(pa,qb) -> people_1(a,b)"
             ]
         );
     }
