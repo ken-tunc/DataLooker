@@ -707,6 +707,8 @@ if (import.meta.vitest) {
         name: "people_pkey",
         method: "btree",
         keys: "id",
+        condition: null,
+        valid: true,
         unique: true,
         primary: true,
         bytes: 8192,

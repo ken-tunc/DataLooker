@@ -6,7 +6,8 @@
  */
 export type ForeignKey = { name: string, from_schema: string, from_table: string, from_columns: Array<string>, to_schema: string, to_table: string, to_columns: Array<string>, 
 /**
- * A row may name nothing, since a column of the key may be null.
+ * A row may name nothing, since a column of the key may be null or the key
+ * was never checked against the rows it found.
  */
 optional: boolean, 
 /**

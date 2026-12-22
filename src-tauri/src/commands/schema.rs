@@ -29,13 +29,8 @@ pub async fn table_columns(
     args: TableArgs,
     app: State<'_, Arc<App>>,
 ) -> Result<Vec<Column>, AppError> {
-    app.table_columns(
-        &args.connection_id,
-        Whose::Reader,
-        &args.schema,
-        &args.table,
-    )
-    .await
+    app.table_columns(&args.connection_id, &args.schema, &args.table)
+        .await
 }
 
 #[tauri::command]

@@ -37,6 +37,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// roll back the transaction the reader was told succeeded.
 const STATE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The SQLSTATE of a statement that `lock_timeout` ended.
+const LOCK_NOT_AVAILABLE: &str = "55P03";
+
 /// One PostgreSQL session, reused so that `BEGIN`, `SET` and temporary tables
 /// outlive the statement that made them. Queries on it run one at a time.
 pub struct PostgresSession {
@@ -224,6 +227,40 @@ impl PostgresSession {
     pub async fn indexes(&self, schema: &str, table: &str) -> Result<Vec<Index>, AppError> {
         self.on_catalog(async |conn| Ok(schema::indexes(conn, schema, table).await?))
             .await
+    }
+
+    /// `None` when a lock on the table outlasts `wait`. The server ends the
+    /// wait: a client that only stops listening leaves its statement queued for
+    /// the lock, holding a connection until the lock is released.
+    pub async fn indexes_within(
+        &self,
+        schema: &str,
+        table: &str,
+        wait: Duration,
+    ) -> Result<Option<Vec<Index>>, AppError> {
+        self.on_catalog(async |conn| {
+            conn.execute("BEGIN READ ONLY").await?;
+            let limited = sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+                .bind(wait.as_millis().to_string())
+                .execute(&mut *conn)
+                .await;
+            let result = match limited {
+                Ok(_) => schema::indexes(conn, schema, table).await,
+                Err(e) => Err(e),
+            };
+            conn.execute("ROLLBACK")
+                .await
+                .map_err(|e| DriverError::Broken(format!("the transaction would not end: {e}")))?;
+            match result {
+                Err(sqlx::Error::Database(e))
+                    if e.code().as_deref() == Some(LOCK_NOT_AVAILABLE) =>
+                {
+                    Ok(None)
+                }
+                result => Ok(Some(result?)),
+            }
+        })
+        .await
     }
 
     pub async fn columns(&self, schema: &str, table: &str) -> Result<Vec<Column>, AppError> {

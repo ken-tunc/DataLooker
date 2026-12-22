@@ -158,6 +158,8 @@ const INDEXES: &str = "
                  FROM generate_series(1, i.indnkeyatts) k
                 ORDER BY k
            ), ', ') AS keys,
+           pg_get_expr(i.indpred, i.indrelid, true) AS condition,
+           i.indisvalid AS is_valid,
            i.indisunique AS is_unique,
            i.indisprimary AS is_primary,
            CASE WHEN ic.relkind = 'I'
@@ -301,6 +303,8 @@ pub async fn indexes(
                 name: row.try_get("name")?,
                 method: row.try_get("method")?,
                 keys: row.try_get("keys")?,
+                condition: row.try_get("condition")?,
+                valid: row.try_get("is_valid")?,
                 unique: row.try_get("is_unique")?,
                 primary: row.try_get("is_primary")?,
                 bytes: row.try_get::<i64, _>("bytes")?.max(0) as u64,
@@ -760,31 +764,35 @@ mod live {
             "CREATE TABLE tree_indexes.people (id int PRIMARY KEY, email text UNIQUE, name text)",
             "CREATE INDEX by_name ON tree_indexes.people USING hash (lower(name))",
             "CREATE INDEX covering ON tree_indexes.people (name, id) INCLUDE (email)",
+            "CREATE UNIQUE INDEX named ON tree_indexes.people (name) WHERE email IS NOT NULL",
         ] {
             run(&session, statement).await.unwrap();
         }
 
         let indexes = session.indexes("tree_indexes", "people").await.unwrap();
 
-        let listed: Vec<(&str, &str, &str, bool, bool)> = indexes
+        let listed: Vec<_> = indexes
             .iter()
             .map(|i| {
                 (
                     i.name.as_str(),
                     i.method.as_str(),
                     i.keys.as_str(),
+                    i.condition.as_deref(),
                     i.unique,
                     i.primary,
                 )
             })
             .collect();
+        let named = Some("email IS NOT NULL");
         assert_eq!(
             listed,
             [
-                ("people_pkey", "btree", "id", true, true),
-                ("by_name", "hash", "lower(name)", false, false),
-                ("covering", "btree", "name, id", false, false),
-                ("people_email_key", "btree", "email", true, false),
+                ("people_pkey", "btree", "id", None, true, true),
+                ("by_name", "hash", "lower(name)", None, false, false),
+                ("covering", "btree", "name, id", None, false, false),
+                ("named", "btree", "name", named, true, false),
+                ("people_email_key", "btree", "email", None, true, false),
             ]
         );
         // Even an empty index has its metapage.

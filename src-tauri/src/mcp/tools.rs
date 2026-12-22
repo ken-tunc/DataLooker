@@ -13,7 +13,7 @@ use crate::app::App;
 
 use crate::db::connection::DriverConfig;
 use crate::drivers::session::Whose;
-use crate::drivers::TableKind;
+use crate::drivers::{ForeignKey, TableKind};
 use crate::error::AppError;
 
 /// An agent wants what was run lately, not the whole log.
@@ -70,6 +70,63 @@ pub struct Ran {
     /// run through here, `handoff` for what was opened in the reader's editor
     /// through here and did not run.
     pub source: String,
+}
+
+/// What a table holds, and how its rows are told apart and joined to others.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct Described {
+    pub columns: Vec<Held>,
+    /// The primary key's columns, in the key's order; empty when there is
+    /// none. BigQuery does not enforce one, so its rows may still repeat.
+    pub primary_key: Vec<String>,
+    /// The foreign keys this table holds: what to join it to others on.
+    pub foreign_keys: Vec<Joined>,
+    /// The foreign keys that name this table. Always empty on BigQuery, which
+    /// does not say: describe the other table instead.
+    pub referenced_by: Vec<Joined>,
+    /// What a filter or a sort can use instead of reading the whole table.
+    /// Always empty on BigQuery. Null when they could not be read because
+    /// something holds a lock on the table: it may still have some.
+    pub indexes: Option<Vec<Indexed>>,
+}
+
+/// A foreign key: a row of `from` names a row of `to` where each of
+/// `from_columns` equals the one of `to_columns` in the same place, but for the
+/// last pair where `period` is true.
+#[derive(Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct Joined {
+    pub name: String,
+    pub from_schema: String,
+    pub from_table: String,
+    pub from_columns: Vec<String>,
+    pub to_schema: String,
+    pub to_table: String,
+    pub to_columns: Vec<String>,
+    /// True when a row may name nothing, so an inner join would drop it.
+    /// BigQuery does not enforce the key, so there a row may name one that is
+    /// missing even when this is false.
+    pub optional: bool,
+    /// True when no two rows name the same one, so the join repeats no row.
+    /// On BigQuery this is declared, not enforced: rows may still repeat.
+    pub one_to_one: bool,
+    /// True when the last column at each end is a range of time or the like.
+    /// Join that pair with `&&` (overlaps), not `=`: a row may name several,
+    /// whose ranges together cover its own.
+    pub period: bool,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct Indexed {
+    pub name: String,
+    /// `btree`, `gin` and so on.
+    pub method: String,
+    /// The columns or expressions it is on, in order, as `a, lower(b)`.
+    pub keys: String,
+    /// True when no two rows it holds have the same keys.
+    pub unique: bool,
+    /// For a partial index, the condition a row meets to be in it. A query
+    /// uses the index only if its own filter implies this.
+    pub condition: Option<String>,
 }
 
 /// A column of a table, as the database describes it.
@@ -220,7 +277,7 @@ impl Agent {
 
     #[tool(
         name = "describe_table",
-        description = "What one table holds: its columns, their types, whether each may be null and what its comment says. Ask for this before writing a statement about a table."
+        description = "What one table holds: its columns with their types and comments, its primary key, the foreign keys that join it to other tables, and its indexes. Ask for this before writing a statement about a table, and join on the keys it gives rather than on names that look alike."
     )]
     async fn describe_table(
         &self,
@@ -229,14 +286,15 @@ impl Agent {
             schema,
             table,
         }): Parameters<Named>,
-    ) -> Result<Json<Vec<Held>>, ErrorData> {
-        let columns = self
+    ) -> Result<Json<Described>, ErrorData> {
+        let described = self
             .app
-            .table_columns(&connection_id, Whose::Agent, &schema, &table)
+            .describe_table(&connection_id, &schema, &table)
             .await
             .map_err(refused)?;
-        Ok(Json(
-            columns
+        Ok(Json(Described {
+            columns: described
+                .columns
                 .into_iter()
                 .map(|column| Held {
                     name: column.name,
@@ -245,7 +303,23 @@ impl Agent {
                     comment: column.comment,
                 })
                 .collect(),
-        ))
+            primary_key: described.keys.primary_key,
+            foreign_keys: joined(described.keys.foreign_keys),
+            referenced_by: joined(described.keys.referenced_by),
+            indexes: described.indexes.map(|indexes| {
+                indexes
+                    .into_iter()
+                    .filter(|index| index.valid)
+                    .map(|index| Indexed {
+                        name: index.name,
+                        method: index.method,
+                        keys: index.keys,
+                        unique: index.unique,
+                        condition: index.condition,
+                    })
+                    .collect()
+            }),
+        }))
     }
 
     #[tool(
@@ -429,6 +503,23 @@ impl From<crate::db::connection::ConnectionRecord> for Connection {
     }
 }
 
+fn joined(keys: Vec<ForeignKey>) -> Vec<Joined> {
+    keys.into_iter()
+        .map(|key| Joined {
+            name: key.name,
+            from_schema: key.from_schema,
+            from_table: key.from_table,
+            from_columns: key.from_columns,
+            to_schema: key.to_schema,
+            to_table: key.to_table,
+            to_columns: key.to_columns,
+            optional: key.optional,
+            one_to_one: key.one_to_one,
+            period: key.temporal,
+        })
+        .collect()
+}
+
 /// As `Table::kind` documents it.
 fn kind_name(kind: TableKind) -> &'static str {
     match kind {
@@ -602,12 +693,42 @@ mod live {
     }
 
     #[tokio::test]
-    async fn describes_a_table_s_columns() {
+    async fn describes_a_table_s_columns_and_how_to_join_it() {
         let Some((agent, id, schema)) = agent_with_a_schema().await else {
             return;
         };
 
-        let Json(columns) = agent
+        for statement in [
+            format!("CREATE TABLE {schema}.lines (order_id integer NOT NULL, at integer, CONSTRAINT line_of FOREIGN KEY (order_id) REFERENCES {schema}.orders)"),
+            format!("CREATE INDEX noted ON {schema}.orders (note) WHERE note <> ''"),
+            format!("INSERT INTO {schema}.orders (id, note) VALUES (901, 'same'), (902, 'same')"),
+        ] {
+            agent
+                .app
+                .execute_query(&id, &statement, "setup")
+                .await
+                .unwrap();
+        }
+        // Fails on the repeated note and leaves its index behind, invalid.
+        agent
+            .app
+            .execute_query(
+                &id,
+                &format!("CREATE UNIQUE INDEX CONCURRENTLY broken ON {schema}.orders (note)"),
+                "setup",
+            )
+            .await
+            .unwrap_err();
+        let left = agent
+            .app
+            .table_indexes(&id, &schema, "orders")
+            .await
+            .unwrap();
+        assert!(left
+            .iter()
+            .any(|index| index.name == "broken" && !index.valid));
+
+        let Json(orders) = agent
             .describe_table(Parameters(Named {
                 connection_id: id.clone(),
                 schema: schema.clone(),
@@ -615,7 +736,8 @@ mod live {
             }))
             .await
             .unwrap();
-        let described: Vec<_> = columns
+        let described: Vec<_> = orders
+            .columns
             .iter()
             .map(|column| {
                 (
@@ -633,6 +755,40 @@ mod live {
                 ("note", "text", true, Some("As the buyer wrote it"))
             ]
         );
+        assert_eq!(orders.primary_key, ["id"]);
+        assert_eq!(
+            orders.indexes.unwrap(),
+            [
+                Indexed {
+                    name: "orders_pkey".into(),
+                    method: "btree".into(),
+                    keys: "id".into(),
+                    unique: true,
+                    condition: None,
+                },
+                Indexed {
+                    name: "noted".into(),
+                    method: "btree".into(),
+                    keys: "note".into(),
+                    unique: false,
+                    condition: Some("note <> ''::text".into()),
+                },
+            ]
+        );
+        let line_of = Joined {
+            name: "line_of".into(),
+            from_schema: schema.clone(),
+            from_table: "lines".into(),
+            from_columns: vec!["order_id".into()],
+            to_schema: schema.clone(),
+            to_table: "orders".into(),
+            to_columns: vec!["id".into()],
+            optional: false,
+            one_to_one: false,
+            period: false,
+        };
+        assert!(orders.foreign_keys.is_empty());
+        assert_eq!(orders.referenced_by, [line_of]);
 
         drop_schema(&agent, &id, &schema).await;
     }

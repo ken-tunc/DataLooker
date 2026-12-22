@@ -40,6 +40,12 @@ impl Failure {
         matches!(self.code, Some(403 | 404))
     }
 
+    /// Unlike `hidden`, not a 403, which is also how BigQuery refuses a caller
+    /// over its rate limit.
+    pub fn absent(&self) -> bool {
+        self.code == Some(404)
+    }
+
     pub(super) fn unanswered(error: impl std::fmt::Display) -> Self {
         Self {
             code: None,
@@ -107,6 +113,39 @@ pub struct Table {
     pub schema: Option<Schema>,
     pub time_partitioning: Option<Partitioning>,
     pub range_partitioning: Option<Partitioning>,
+    pub table_constraints: Option<TableConstraints>,
+}
+
+/// Declared by whoever made the table; BigQuery does not enforce them.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableConstraints {
+    pub primary_key: Option<PrimaryKey>,
+    #[serde(default)]
+    pub foreign_keys: Vec<ForeignKey>,
+}
+
+#[derive(Deserialize)]
+pub struct PrimaryKey {
+    #[serde(default)]
+    pub columns: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForeignKey {
+    #[serde(default)]
+    pub name: String,
+    pub referenced_table: TableReference,
+    #[serde(default)]
+    pub column_references: Vec<ColumnReference>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColumnReference {
+    pub referencing_column: String,
+    pub referenced_column: String,
 }
 
 /// What `jobs.query` and `jobs.getQueryResults` answer.
@@ -375,6 +414,8 @@ mod tests {
         assert!(answered(404).hidden());
         assert!(answered(403).hidden());
         assert!(!answered(400).hidden());
+        assert!(answered(404).absent());
+        assert!(!answered(403).absent());
         assert!(!Failure::unanswered("offline").hidden());
     }
 

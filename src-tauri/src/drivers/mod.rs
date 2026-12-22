@@ -242,7 +242,8 @@ pub struct ForeignKey {
     pub to_schema: String,
     pub to_table: String,
     pub to_columns: Vec<String>,
-    /// A row may name nothing, since a column of the key may be null.
+    /// A row may name nothing, since a column of the key may be null or the key
+    /// was never checked against the rows it found.
     pub optional: bool,
     /// No two rows name the same one, since the key's columns are unique.
     pub one_to_one: bool,
@@ -252,14 +253,16 @@ pub struct ForeignKey {
     pub temporal: bool,
 }
 
-/// The foreign keys at either end of one table. One that names its own table is
-/// in both.
-#[derive(Debug, Serialize, TS)]
+/// What tells one table's rows apart, and the foreign keys at either end of it.
+/// One that names its own table is in both.
+#[derive(Debug, Default, Serialize, TS)]
 #[ts(export, export_to = "../../src/bindings/")]
 pub struct TableKeys {
+    /// In the key's own order, and empty for a table without one.
+    pub primary_key: Vec<String>,
     /// Those the table holds.
     pub foreign_keys: Vec<ForeignKey>,
-    /// Those that name the table.
+    /// Those that name the table. BigQuery does not say, and leaves it empty.
     pub referenced_by: Vec<ForeignKey>,
 }
 
@@ -272,6 +275,12 @@ pub struct Index {
     pub method: String,
     /// The key columns or expressions, as `a, lower(b)`.
     pub keys: String,
+    /// What a partial index asks of the rows it holds, as `deleted_at IS NULL`.
+    /// It is unique, if at all, among those alone.
+    pub condition: Option<String>,
+    /// False while it is being built, or when building it failed: it then
+    /// serves no query, and `unique` promises nothing.
+    pub valid: bool,
     pub unique: bool,
     pub primary: bool,
     /// On disk. Far below 2^53, so a JSON number holds it.

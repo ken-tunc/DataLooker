@@ -11,7 +11,17 @@ method: string,
 /**
  * The key columns or expressions, as `a, lower(b)`.
  */
-keys: string, unique: boolean, primary: boolean, 
+keys: string, 
+/**
+ * What a partial index asks of the rows it holds, as `deleted_at IS NULL`.
+ * It is unique, if at all, among those alone.
+ */
+condition: string | null, 
+/**
+ * False while it is being built, or when building it failed: it then
+ * serves no query, and `unique` promises nothing.
+ */
+valid: boolean, unique: boolean, primary: boolean, 
 /**
  * On disk. Far below 2^53, so a JSON number holds it.
  */

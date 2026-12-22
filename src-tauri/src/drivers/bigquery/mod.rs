@@ -20,7 +20,7 @@ use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
 
 use crate::db::connection::BigQueryCredentials;
-use crate::drivers::{Column, Preview, QueryResult, Risk, SchemaTree, TablePage};
+use crate::drivers::{Column, Preview, QueryResult, Risk, SchemaTree, TableKeys, TablePage};
 use crate::error::AppError;
 use api::{Client, Plan, Query, TableReference};
 pub use estimate::Estimate;
@@ -229,6 +229,10 @@ impl BigQuerySession {
             table,
         )
         .await
+    }
+
+    pub async fn keys(&self, dataset: &str, table: &str) -> Result<TableKeys, AppError> {
+        schema::keys(self.client().await?, &self.project_id, dataset, table).await
     }
 
     pub async fn described(

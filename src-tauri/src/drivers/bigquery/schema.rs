@@ -1,9 +1,11 @@
 use serde_json::Value;
 
-use super::api::{Client, Field, Query};
+use super::api::{self, Client, Field, Query};
 use super::query::{collect, region};
 use super::value::{canonical, repeated};
-use crate::drivers::{Column, Routine, RoutineKind, Schema, SchemaTree, Table, TableKind};
+use crate::drivers::{
+    Column, ForeignKey, Routine, RoutineKind, Schema, SchemaTree, Table, TableKeys, TableKind,
+};
 use crate::error::AppError;
 
 /// No columns: a project can hold tens of thousands of tables.
@@ -102,6 +104,69 @@ pub async fn columns(
             })
         })
         .collect())
+}
+
+/// Declared rather than enforced. Empty for a table that is not there; a
+/// refusal is an error, since empty would say the table has no keys.
+pub async fn keys(
+    client: &Client,
+    project_id: &str,
+    dataset: &str,
+    table: &str,
+) -> Result<TableKeys, AppError> {
+    match client.table(project_id, dataset, table).await {
+        Ok(found) => Ok(declared(found, dataset, table)),
+        Err(failure) if failure.absent() => Ok(TableKeys::default()),
+        Err(failure) => Err(failure.into()),
+    }
+}
+
+fn declared(found: api::Table, dataset: &str, table: &str) -> TableKeys {
+    let required: Vec<String> = found
+        .schema
+        .map(|schema| schema.fields)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|field| field.mode.as_deref() == Some("REQUIRED"))
+        .map(|field| field.name)
+        .collect();
+    let constraints = found.table_constraints.unwrap_or_default();
+    let primary_key = constraints
+        .primary_key
+        .map(|key| key.columns)
+        .unwrap_or_default();
+
+    let foreign_keys = constraints
+        .foreign_keys
+        .into_iter()
+        .map(|key| {
+            let (from_columns, to_columns): (Vec<_>, Vec<_>) = key
+                .column_references
+                .into_iter()
+                .map(|pair| (pair.referencing_column, pair.referenced_column))
+                .unzip();
+            ForeignKey {
+                name: key.name,
+                from_schema: dataset.to_string(),
+                from_table: table.to_string(),
+                optional: !from_columns.iter().all(|column| required.contains(column)),
+                one_to_one: !primary_key.is_empty()
+                    && primary_key
+                        .iter()
+                        .all(|column| from_columns.contains(column)),
+                temporal: false,
+                from_columns,
+                to_schema: key.referenced_table.dataset_id,
+                to_table: key.referenced_table.table_id,
+                to_columns,
+            }
+        })
+        .collect();
+    TableKeys {
+        primary_key,
+        foreign_keys,
+        referenced_by: Vec::new(),
+    }
 }
 
 /// Each column's whole type spelled out, for completion. Asked with
@@ -379,6 +444,59 @@ mod tests {
     }
 
     #[test]
+    fn a_table_s_keys_are_read_from_its_constraints() {
+        let found: api::Table = serde_json::from_value(serde_json::json!({
+            "schema": { "fields": [
+                { "name": "order_id", "type": "INTEGER", "mode": "REQUIRED" },
+                { "name": "line", "type": "INTEGER", "mode": "REQUIRED" },
+                { "name": "sku", "type": "STRING", "mode": "NULLABLE" }
+            ] },
+            "tableConstraints": {
+                "primaryKey": { "columns": ["order_id", "line"] },
+                "foreignKeys": [
+                    {
+                        "name": "of_order",
+                        "referencedTable":
+                            { "projectId": "p", "datasetId": "shop", "tableId": "orders" },
+                        "columnReferences":
+                            [{ "referencingColumn": "order_id", "referencedColumn": "id" }]
+                    },
+                    {
+                        "name": "of_item",
+                        "referencedTable":
+                            { "projectId": "p", "datasetId": "shop", "tableId": "items" },
+                        "columnReferences":
+                            [{ "referencingColumn": "sku", "referencedColumn": "code" }]
+                    }
+                ]
+            }
+        }))
+        .unwrap();
+
+        let key = |name: &str, column: &str, to: [&str; 2], optional| ForeignKey {
+            name: name.into(),
+            from_schema: "shop".into(),
+            from_table: "lines".into(),
+            from_columns: vec![column.into()],
+            to_schema: "shop".into(),
+            to_table: to[0].into(),
+            to_columns: vec![to[1].into()],
+            optional,
+            one_to_one: false,
+            temporal: false,
+        };
+        let keys = declared(found, "shop", "lines");
+        assert_eq!(keys.primary_key, ["order_id", "line"]);
+        assert_eq!(
+            keys.foreign_keys,
+            [
+                key("of_order", "order_id", ["orders", "id"], false),
+                key("of_item", "sku", ["items", "code"], true),
+            ]
+        );
+    }
+
+    #[test]
     fn what_a_table_is_called_says_what_it_is() {
         assert_eq!(kind_of(Some("BASE TABLE")), TableKind::Table);
         assert_eq!(kind_of(Some("VIEW")), TableKind::View);
@@ -462,6 +580,46 @@ mod live {
             .is_empty());
 
         dataset.drop_it().await;
+    }
+
+    #[tokio::test]
+    async fn a_table_s_declared_keys_are_read() {
+        let Some(session) = session_or_skip() else {
+            return;
+        };
+        let dataset = Dataset::make(session, "keys").await;
+        let name = dataset.name.clone();
+        for statement in [
+            format!(
+                "CREATE OR REPLACE TABLE {name}.people (\
+                 id INT64, day DATE, PRIMARY KEY (day, id) NOT ENFORCED)"
+            ),
+            format!(
+                "CREATE OR REPLACE TABLE {name}.profiles (\
+                 person INT64 NOT NULL, day DATE NOT NULL, \
+                 PRIMARY KEY (person, day) NOT ENFORCED, \
+                 FOREIGN KEY (day, person) REFERENCES {name}.people (day, id) NOT ENFORCED)"
+            ),
+        ] {
+            dataset.run(&statement).await;
+        }
+
+        let session = &dataset.session;
+        let people = session.keys(&name, "people").await;
+        let profiles = session.keys(&name, "profiles").await;
+        let absent = session.keys(&name, "nothing").await;
+        dataset.drop_it().await;
+
+        assert_eq!(people.unwrap().primary_key, ["day", "id"]);
+        assert!(absent.unwrap().primary_key.is_empty());
+        let keys = profiles.unwrap().foreign_keys;
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].from_columns, ["day", "person"]);
+        assert_eq!(keys[0].to_schema, name);
+        assert_eq!(keys[0].to_table, "people");
+        assert_eq!(keys[0].to_columns, ["day", "id"]);
+        assert!(!keys[0].optional);
+        assert!(keys[0].one_to_one);
     }
 
     #[tokio::test]

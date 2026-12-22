@@ -171,14 +171,18 @@ if (import.meta.vitest) {
     types: QueryColumn[] = columns,
   ) {
     const open = vi.fn<(schema: string, table: string, filter: string) => void>();
-    const relations = gridRelations({ foreign_keys: [], referenced_by: [], ...keys }, types, open);
+    const relations = gridRelations(
+      { primary_key: [], foreign_keys: [], referenced_by: [], ...keys },
+      types,
+      open,
+    );
     for (const related of pick(relations)) related.open();
     return open.mock.calls.map(([, table, filter]) => `${table} WHERE ${filter}`);
   }
 
   describe("gridRelations", () => {
     it("leads from a key's column to the row it names, and from no other", () => {
-      const keys = { foreign_keys: [customer] };
+      const keys = { primary_key: [], foreign_keys: [customer] };
       expect(opened(keys, (r) => r.referenced([1, 42, "eu"], "customer"))).toEqual([
         'customers WHERE "id" = 42',
       ]);
@@ -234,7 +238,11 @@ if (import.meta.vitest) {
         'addresses WHERE "tenant" = 1 AND "id" = 5',
         'addresses WHERE "tenant" = 1 AND "id" = 6',
       ]);
-      const relations = gridRelations({ ...keys, referenced_by: [] }, types, () => {});
+      const relations = gridRelations(
+        { primary_key: [], ...keys, referenced_by: [] },
+        types,
+        () => {},
+      );
       expect(from([1, 5, 6])(relations).map(({ label }) => label)).toEqual([
         "shop.addresses by tenant, id (from tenant, billing)",
         "shop.addresses by tenant, id (from tenant, shipping)",
@@ -311,7 +319,7 @@ if (import.meta.vitest) {
 
     it("says what each column names", () => {
       const { references } = gridRelations(
-        { foreign_keys: [customer], referenced_by: [] },
+        { primary_key: [], foreign_keys: [customer], referenced_by: [] },
         columns,
         () => {},
       );

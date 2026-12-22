@@ -1,4 +1,4 @@
-//! The foreign keys PostgreSQL's catalog holds, of a whole schema or of one table.
+//! The keys PostgreSQL's catalog holds, of a whole schema or of one table.
 
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -11,7 +11,9 @@ use crate::drivers::{ForeignKey, TableKeys};
 /// At most one row can hold a given reference when a unique index covers no
 /// column but the key's. A partial index says so only of some rows, and an
 /// expression, which `indkey` holds as 0, is not a column. `indkey` lists the
-/// columns an index only `INCLUDE`s after those it is on.
+/// columns an index only `INCLUDE`s after those it is on. A key over a period
+/// is never one to one: a unique one keeps periods apart, and many can still
+/// fall within the one they name.
 ///
 /// `conperiod` is new in PostgreSQL 18, and an older server refuses a statement
 /// that names it, so it is looked up in the row's JSON.
@@ -32,19 +34,23 @@ macro_rules! foreign_keys_where {
                    FROM unnest(k.confkey) WITH ORDINALITY AS u (attnum, at)
                    JOIN pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = u.attnum
                   ORDER BY u.at) AS to_columns,
-           EXISTS (SELECT 1 FROM pg_attribute a
-                    WHERE a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey)
-                      AND NOT a.attnotnull) AS optional,
-           EXISTS (SELECT 1 FROM pg_index i
-                    WHERE i.indrelid = k.conrelid AND i.indisunique AND i.indisvalid
-                      AND i.indpred IS NULL
-                      AND (i.indkey::int2[])[0:i.indnkeyatts - 1] <@ k.conkey) AS one_to_one,
-           coalesce((to_jsonb(k) ->> 'conperiod')::bool, false) AS temporal
+           NOT k.convalidated
+           OR EXISTS (SELECT 1 FROM pg_attribute a
+                       WHERE a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey)
+                         AND NOT a.attnotnull) AS optional,
+           NOT o.temporal
+           AND EXISTS (SELECT 1 FROM pg_index i
+                        WHERE i.indrelid = k.conrelid AND i.indisunique AND i.indisvalid
+                          AND i.indpred IS NULL
+                          AND (i.indkey::int2[])[0:i.indnkeyatts - 1] <@ k.conkey) AS one_to_one,
+           o.temporal
       FROM pg_constraint k
       JOIN pg_class f ON f.oid = k.conrelid
       JOIN pg_namespace fn ON fn.oid = f.relnamespace
       JOIN pg_class t ON t.oid = k.confrelid
       JOIN pg_namespace tn ON tn.oid = t.relnamespace
+     CROSS JOIN LATERAL (
+           SELECT coalesce((to_jsonb(k) ->> 'conperiod')::boolean, false) AS temporal) o
      WHERE k.contype = 'f' AND ",
             $condition,
             "
@@ -75,6 +81,19 @@ const TO_TABLE: &str = foreign_keys_where!(
                         WHERE p.oid = k.conparentid AND p.confrelid = k.confrelid)"
 );
 
+/// The constraint is asked rather than its index, whose columns include those
+/// it only `INCLUDE`s.
+const PRIMARY_KEY: &str = "
+    SELECT a.attname
+      FROM pg_constraint k
+      JOIN pg_class c ON c.oid = k.conrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     CROSS JOIN unnest(k.conkey) WITH ORDINALITY AS u (attnum, at)
+      JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = u.attnum
+     WHERE n.nspname = $1 AND c.relname = $2 AND k.contype = 'p'
+     ORDER BY u.at
+";
+
 /// Those with either end in the schema.
 pub async fn of_schema(
     conn: &mut PgConnection,
@@ -90,6 +109,11 @@ pub async fn of_table(
     schema: &str,
     table: &str,
 ) -> Result<TableKeys, sqlx::Error> {
+    let primary_key = sqlx::query_scalar(PRIMARY_KEY)
+        .bind(schema)
+        .bind(table)
+        .fetch_all(&mut *conn)
+        .await?;
     let mut ends = [Vec::new(), Vec::new()];
     for (end, sql) in ends.iter_mut().zip([FROM_TABLE, TO_TABLE]) {
         let rows = sqlx::query(sql)
@@ -101,6 +125,7 @@ pub async fn of_table(
     }
     let [foreign_keys, referenced_by] = ends;
     Ok(TableKeys {
+        primary_key,
         foreign_keys,
         referenced_by,
     })
@@ -126,6 +151,64 @@ fn foreign_key(row: &PgRow) -> Result<ForeignKey, sqlx::Error> {
 mod live {
     use crate::drivers::postgres::testing::*;
     use crate::drivers::ForeignKey;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_primary_key_is_read_in_its_own_order_without_what_it_includes() {
+        let Some(session) = session_or_skip().await else {
+            return;
+        };
+        for statement in [
+            "DROP SCHEMA IF EXISTS keys_primary CASCADE",
+            "CREATE SCHEMA keys_primary",
+            "CREATE TABLE keys_primary.visits (note text, person int, day date, \
+                 PRIMARY KEY (day, person) INCLUDE (note))",
+            "CREATE TABLE keys_primary.loose (id int UNIQUE NOT NULL)",
+        ] {
+            run(&session, statement).await.unwrap();
+        }
+
+        let visits = session.keys("keys_primary", "visits").await.unwrap();
+        let loose = session.keys("keys_primary", "loose").await.unwrap();
+        run(&session, "DROP SCHEMA keys_primary CASCADE")
+            .await
+            .unwrap();
+
+        assert_eq!(visits.primary_key, ["day", "person"]);
+        assert!(loose.primary_key.is_empty(), "{loose:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_key_never_checked_may_name_nothing() {
+        let Some(session) = session_or_skip().await else {
+            return;
+        };
+        for statement in [
+            "DROP SCHEMA IF EXISTS keys_unchecked CASCADE",
+            "CREATE SCHEMA keys_unchecked",
+            "CREATE TABLE keys_unchecked.people (id int PRIMARY KEY)",
+            "CREATE TABLE keys_unchecked.visits (person int NOT NULL)",
+            "INSERT INTO keys_unchecked.visits VALUES (1)",
+            "ALTER TABLE keys_unchecked.visits ADD CONSTRAINT visitor \
+                 FOREIGN KEY (person) REFERENCES keys_unchecked.people NOT VALID",
+        ] {
+            run(&session, statement).await.unwrap();
+        }
+
+        let unchecked = session.keys("keys_unchecked", "visits").await.unwrap();
+        for statement in [
+            "INSERT INTO keys_unchecked.people VALUES (1)",
+            "ALTER TABLE keys_unchecked.visits VALIDATE CONSTRAINT visitor",
+        ] {
+            run(&session, statement).await.unwrap();
+        }
+        let checked = session.keys("keys_unchecked", "visits").await.unwrap();
+        run(&session, "DROP SCHEMA keys_unchecked CASCADE")
+            .await
+            .unwrap();
+
+        assert!(unchecked.foreign_keys[0].optional);
+        assert!(!checked.foreign_keys[0].optional);
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_table_s_keys_are_read_from_both_ends_and_a_partition_s_copies_once() {
@@ -227,7 +310,7 @@ mod live {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_key_with_a_period_is_told_from_one_without() {
+    async fn a_key_with_a_period_is_told_from_one_without_and_is_never_one_to_one() {
         let Some(session) = session_or_skip().await else {
             return;
         };
@@ -238,6 +321,7 @@ mod live {
             "CREATE TABLE period_test.rooms (id int4range UNIQUE, valid daterange, \
                  PRIMARY KEY (id, valid WITHOUT OVERLAPS))",
             "CREATE TABLE period_test.bookings (room int4range, during daterange, \
+                 PRIMARY KEY (room, during WITHOUT OVERLAPS), \
                  CONSTRAINT a_booked FOREIGN KEY (room, PERIOD during) \
                      REFERENCES period_test.rooms (id, PERIOD valid), \
                  CONSTRAINT b_room FOREIGN KEY (room) REFERENCES period_test.rooms (id))",
@@ -250,11 +334,11 @@ mod live {
             .await
             .unwrap();
 
-        let temporal: Vec<(&str, bool)> = keys
+        let told: Vec<(&str, bool, bool)> = keys
             .foreign_keys
             .iter()
-            .map(|key| (key.name.as_str(), key.temporal))
+            .map(|key| (key.name.as_str(), key.temporal, key.one_to_one))
             .collect();
-        assert_eq!(temporal, [("a_booked", true), ("b_room", false)]);
+        assert_eq!(told, [("a_booked", true, false), ("b_room", false, false)]);
     }
 }
