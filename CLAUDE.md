@@ -171,6 +171,12 @@ because only the statement itself fires its triggers, cascades and constraints. 
 real locks and spends sequence numbers, so it has a deadline the server enforces, the
 dialog says so every time, and no agent may ask for one.
 
+An agent runs the reader's templates by name, so a figure the reader has defined is not
+guessed at again. Every template is offered, since one belongs to no connection. Filling the
+blanks is Rust's alone, for the window too: what is a blank and how a value is quoted
+differ by driver, and a second copy would drift. Templates are two tools rather than one tool
+each, because the blanks depend on the connection.
+
 The reader shares the cells they selected, one selection at a time and in memory only, and
 an agent is told nothing else of what is on their screen. A connection closed to agents
 stays closed here too: the reader is refused with the reason, since a selection made by

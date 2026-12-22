@@ -10,13 +10,14 @@ use rmcp::model::{ErrorData, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{schemars, tool, tool_handler, tool_router, ServerHandler};
 use serde::{Deserialize, Serialize};
 
+use crate::app::blanks::{BlankValue, ValueType, Values};
 use crate::app::notes::SuggestedNote;
 use crate::app::sharing::{CellsSource, MarkRequest, ShowRequest};
 use crate::app::App;
 
 use crate::db::connection::DriverConfig;
 use crate::drivers::session::Whose;
-use crate::drivers::{ForeignKey, QueryColumn, TableKind};
+use crate::drivers::{ForeignKey, QueryColumn, QueryResult, TableKind};
 use crate::error::AppError;
 
 /// An agent wants what was run lately, not the whole log.
@@ -170,6 +171,32 @@ pub struct Statement {
     pub connection_id: String,
     /// A statement that reads. Anything else is refused.
     pub sql: String,
+}
+
+/// A statement the reader keeps under a name.
+#[derive(Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct Template {
+    pub name: String,
+    /// As the reader wrote it, comments included, with an `@name` where each
+    /// value goes.
+    pub sql: String,
+    /// The names `run_template` needs a value for, without the `@`.
+    pub blanks: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct Called {
+    /// The id of a connection, as `list_connections` gives it.
+    pub connection_id: String,
+    /// The template's name, as `list_templates` gives it.
+    pub template: String,
+    /// A value for every blank, by its name without the `@`. A string is
+    /// quoted as text, which is also how a date is given; a number, a boolean
+    /// and null are written as themselves. Where the blank stands for a table,
+    /// a column or an expression, give `{"sql": "…"}`, written in as it is; so
+    /// too for a number of more than 15 digits, which JSON may round.
+    #[serde(default)]
+    pub values: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -429,11 +456,57 @@ impl Agent {
             .run_agent_query(&connection_id, &sql)
             .await
             .map_err(refused)?;
-        Ok(Json(Rows {
-            columns: columns(result.columns),
-            rows: result.rows,
-            truncated: result.truncated,
-        }))
+        Ok(Json(Rows::from(result)))
+    }
+
+    #[tool(
+        name = "list_templates",
+        description = "The statements the reader keeps, by name, with the blanks each one asks for on this connection. Look here before writing a statement of your own: where one answers the question, it is how the reader defines it. They are kept for every connection alike, so one may name tables this connection does not have."
+    )]
+    async fn list_templates(
+        &self,
+        Parameters(Of { connection_id }): Parameters<Of>,
+    ) -> Result<Json<Vec<Template>>, ErrorData> {
+        let templates = self
+            .app
+            .agent_templates(&connection_id)
+            .await
+            .map_err(refused)?;
+        Ok(Json(
+            templates
+                .into_iter()
+                .map(|template| Template {
+                    name: template.name,
+                    sql: template.sql,
+                    blanks: template.blanks,
+                })
+                .collect(),
+        ))
+    }
+
+    #[tool(
+        name = "run_template",
+        description = "Run one of the reader's templates with its blanks filled in, and answer with its rows. Held to what run_query is: one that writes is refused, and what comes back is capped at a thousand rows."
+    )]
+    async fn run_template(
+        &self,
+        Parameters(Called {
+            connection_id,
+            template,
+            values,
+        }): Parameters<Called>,
+    ) -> Result<Json<Rows>, ErrorData> {
+        let values = values
+            .into_iter()
+            .map(|(name, value)| Ok((name.clone(), blank_value(&name, value)?)))
+            .collect::<Result<Values, AppError>>()
+            .map_err(refused)?;
+        let result = self
+            .app
+            .run_agent_template(&connection_id, &template, &values)
+            .await
+            .map_err(refused)?;
+        Ok(Json(Rows::from(result)))
     }
 
     #[tool(
@@ -681,9 +754,11 @@ impl Agent {
             "DataLooker reaches the databases its reader has opened to agents. Start with \
              list_connections; everything else takes one of those ids. You may \
              only read; a statement that writes is handed to the reader with \
-             open_in_editor. When they ask about cells they selected, read \
-             shared_cells; to show them the rows behind an answer, use show_rows. When you learn what a \
-             table or column means that its schema does not say, suggest_note."
+             open_in_editor. The reader keeps statements they trust: see \
+             list_templates before writing your own. When they ask about cells \
+             they selected, read shared_cells; to show them the rows behind an \
+             answer, use show_rows. When you learn what a table or column means \
+             that its schema does not say, suggest_note."
                 .to_string(),
         );
         about
@@ -712,6 +787,58 @@ impl From<crate::db::connection::ConnectionRecord> for Connection {
             reaches,
         }
     }
+}
+
+impl From<QueryResult> for Rows {
+    fn from(result: QueryResult) -> Self {
+        Self {
+            columns: columns(result.columns),
+            rows: result.rows,
+            truncated: result.truncated,
+        }
+    }
+}
+
+/// As `Called::values` documents it.
+fn blank_value(name: &str, value: serde_json::Value) -> Result<BlankValue, AppError> {
+    use serde_json::Value;
+
+    let (kind, text) = match value {
+        Value::String(text) => (ValueType::Text, text),
+        Value::Number(number) if may_be_rounded(&number) => {
+            return Err(AppError::Validation(format!(
+                "@{name}: JSON may have rounded this number; give {{\"sql\": \"…\"}} with its digits"
+            )))
+        }
+        Value::Number(number) => (ValueType::Number, number.to_string()),
+        Value::Bool(yes) => (ValueType::Boolean, yes.to_string()),
+        Value::Null => (ValueType::Null, String::new()),
+        Value::Object(mut raw) if raw.len() == 1 => match raw.remove("sql") {
+            Some(Value::String(sql)) => (ValueType::Raw, sql),
+            _ => return Err(not_a_value(name)),
+        },
+        Value::Object(_) | Value::Array(_) => return Err(not_a_value(name)),
+    };
+    Ok(BlankValue { kind, text })
+}
+
+/// An integer that fits 64 bits is read exactly; anything else is read as an
+/// `f64`, whose digits are sure only up to the fifteenth.
+fn may_be_rounded(number: &serde_json::Number) -> bool {
+    if !number.is_f64() {
+        return false;
+    }
+    let text = number.to_string();
+    let mantissa = text.split(['e', 'E']).next().unwrap_or_default();
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    // The digits may be few because the rest were rounded away to zeros.
+    digits.trim_matches('0').len() > 15 || number.as_f64().is_some_and(|n| n.abs() >= 1e15)
+}
+
+fn not_a_value(name: &str) -> AppError {
+    AppError::Validation(format!(
+        "@{name}: give a string, a number, a boolean, null or {{\"sql\": \"…\"}}"
+    ))
 }
 
 fn columns(columns: Vec<QueryColumn>) -> Vec<Column> {
@@ -759,7 +886,9 @@ fn refused(e: AppError) -> ErrorData {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::blanks::{self, Dialect};
     use crate::app::connections::SaveConnectionInput;
+    use crate::app::templates::SaveTemplateInput;
     use crate::db::connection::ConnectionRecord;
 
     fn record(config: DriverConfig) -> ConnectionRecord {
@@ -858,6 +987,22 @@ mod tests {
                     .run_query(Parameters(Statement {
                         connection_id: id.into(),
                         sql: sql(),
+                    }))
+                    .await
+                    .err()
+                    .map(said),
+            ),
+            (
+                "list_templates",
+                agent.list_templates(of()).await.err().map(said),
+            ),
+            (
+                "run_template",
+                agent
+                    .run_template(Parameters(Called {
+                        connection_id: id.into(),
+                        template: "Orders".into(),
+                        values: BTreeMap::new(),
                     }))
                     .await
                     .err()
@@ -986,6 +1131,145 @@ mod tests {
             let refusal = refusal.unwrap_or_default();
             assert!(!refusal.contains("open to agents"), "{tool}: {refusal}");
         }
+    }
+
+    #[test]
+    fn writes_each_json_value_as_its_own_type() {
+        use serde_json::json;
+
+        let written = [
+            json!("2026-12-01"),
+            json!(1.5),
+            json!(9_007_199_254_740_993_i64),
+            json!(false),
+            json!(null),
+            json!({"sql": "now()"}),
+        ]
+        .map(|value| {
+            let values = Values::from([("v".into(), blank_value("v", value).unwrap())]);
+            blanks::fill("@v", Dialect::Postgres, &values).sql
+        });
+        assert_eq!(
+            written,
+            [
+                "'2026-12-01'",
+                "1.5",
+                "9007199254740993",
+                "FALSE",
+                "NULL",
+                "now()"
+            ]
+        );
+
+        for other in [
+            json!([1]),
+            json!({}),
+            json!({"sql": 1}),
+            json!({"raw": "x"}),
+        ] {
+            assert!(blank_value("v", other.clone()).is_err(), "{other}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_number_json_may_have_rounded() {
+        let read = |text: &str| blank_value("v", serde_json::from_str(text).unwrap());
+
+        for exact in ["18446744073709551615", "-0.1", "1234567890.12345", "1e-20"] {
+            assert!(read(exact).is_ok(), "{exact}");
+        }
+        for rounded in [
+            "123456789012345678901",
+            "100000000000000000001",
+            "1234567890123456.78",
+            "0.12345678901234567890",
+        ] {
+            assert!(read(rounded).is_err(), "{rounded}");
+        }
+    }
+
+    /// An app with a connection nothing listens behind, open to agents.
+    async fn agent_with_a_template(sql: &str) -> (Agent, String) {
+        let app = Arc::new(crate::app::tests::app().await);
+        let id = app
+            .save_connection(SaveConnectionInput {
+                id: None,
+                label: "Open".into(),
+                config: DriverConfig::Postgres {
+                    host: "localhost".into(),
+                    port: 1,
+                    database: "shop".into(),
+                    username: "reader".into(),
+                },
+                secret: Some("opensesame".into()),
+                command: None,
+                command_while_selected: false,
+                production: false,
+                open_to_agents: true,
+                time_zone: None,
+            })
+            .await
+            .unwrap();
+        app.save_template(SaveTemplateInput {
+            id: None,
+            name: "Monthly sales".into(),
+            sql: sql.into(),
+        })
+        .await
+        .unwrap();
+        (Agent::new(app), id)
+    }
+
+    #[tokio::test]
+    async fn lists_each_template_with_the_blanks_to_fill() {
+        let sql = "SELECT sum(total) FROM orders WHERE month = @month AND shop = @shop";
+        let (agent, id) = agent_with_a_template(sql).await;
+
+        let Json(templates) = agent
+            .list_templates(Parameters(Of { connection_id: id }))
+            .await
+            .unwrap();
+        assert_eq!(
+            templates,
+            [Template {
+                name: "Monthly sales".into(),
+                sql: sql.into(),
+                blanks: vec!["month".into(), "shop".into()],
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn says_every_blank_that_is_wrong_before_reaching_the_database() {
+        let (agent, id) = agent_with_a_template("SELECT @month, @shop").await;
+        let run = async |template: &str, values: &[(&str, &str)]| {
+            let values = values
+                .iter()
+                .map(|(name, text)| ((*name).to_string(), (*text).into()))
+                .collect();
+            let refused = agent
+                .run_template(Parameters(Called {
+                    connection_id: id.clone(),
+                    template: template.into(),
+                    values,
+                }))
+                .await;
+            refused.err().expect("a refusal").message.to_string()
+        };
+
+        let wrong = run("Monthly sales", &[("month", "12"), ("year", "2026")]).await;
+        assert!(wrong.contains("@shop: No value given"), "{wrong}");
+        assert!(
+            wrong.contains("@year: The template has no such blank"),
+            "{wrong}"
+        );
+        assert!(!wrong.contains("@month"), "{wrong}");
+
+        let missing = run("Weekly sales", &[]).await;
+        assert!(
+            missing.contains("no template is called Weekly sales"),
+            "{missing}"
+        );
     }
 
     #[tokio::test]

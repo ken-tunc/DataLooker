@@ -93,7 +93,7 @@ export function TemplateFormDialog({ template, sql: initialSql = "", onClose }: 
             />
             <p className="label mt-0">
               Write <code>@name</code> where a value goes. It is asked for each time the template is
-              used.
+              used. Agents you let in can run your templates too, but only to read.
             </p>
 
             {error && (

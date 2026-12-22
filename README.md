@@ -28,12 +28,11 @@ A PostgreSQL and BigQuery client for macOS, built with Tauri 2, Rust and React 1
   blanks to fill in.
 - **Connections** — passwords stay in the macOS keychain, BigQuery uses your `gcloud`
   sign-in, and an SSH tunnel or other command can run alongside a connection.
-- **Agents** — an optional local MCP server lets your AI agents read schemas and run
-  read-only statements on the connections you open to them. Share the cells you selected to
-  ask about them, and an agent can open rows in a tab with the ones that matter marked.
-  Notes on tables tell them what a schema does not say; an agent can suggest one, and you
-  decide whether it is kept.
-  Anything that writes is handed to you to run.
+- **Agents** — an optional local MCP server lets your AI agents read schemas, run read-only
+  statements and use your templates on the connections you open to them. Share the cells you
+  selected to ask about them, and an agent can open rows in a tab with the ones that matter
+  marked. Notes on tables tell them what a schema does not say; an agent can suggest one, and
+  you decide whether it is kept. Anything that writes is handed to you to run.
 - **Trying a change** — run a PostgreSQL `INSERT`, `UPDATE` or `DELETE` of yours or an
   agent's and roll it back, to see each row before and after and what its triggers and
   foreign keys would touch.

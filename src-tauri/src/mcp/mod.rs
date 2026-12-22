@@ -474,6 +474,8 @@ mod tests {
         assert!(names.contains(&"list_tables"), "{names:?}");
         assert!(names.contains(&"describe_table"), "{names:?}");
         assert!(names.contains(&"run_query"), "{names:?}");
+        assert!(names.contains(&"list_templates"), "{names:?}");
+        assert!(names.contains(&"run_template"), "{names:?}");
         assert!(names.contains(&"explain_query"), "{names:?}");
         assert!(names.contains(&"query_history"), "{names:?}");
         assert!(names.contains(&"open_in_editor"), "{names:?}");
