@@ -32,7 +32,8 @@ PostgreSQL and BigQuery.
   cell cuts short on hover, with documents indented. A range of cells, dragged or
   stretched with ⇧, is copied as a spreadsheet pastes it, or from the right-click menu
   with its headers, as Markdown, as JSON, or, from a PostgreSQL table, as an `INSERT`.
-  Every row the grid holds can be saved as CSV or JSON. Points in time
+  A query's rows are sorted by a click on a column and searched as you type without
+  running it again. The rows the grid shows can be saved as CSV or JSON. Points in time
   (`timestamptz`, BigQuery's `TIMESTAMP`) are shown in the connection's time zone, UTC
   unless it names another.
 - **Plans** — a PostgreSQL statement's plan as a tree, estimated, or analyzed: run
@@ -91,6 +92,7 @@ Press ⌘? for this list in the app.
 | ⇧⌘E               | Run it read-only and time each step    |
 | ⇧⌘D, ⌘-click      | Open the table named under the cursor  |
 | ⇧⌘F               | Format the statement, or the selection |
+| ⌘F                | Search a query's rows                  |
 | ⇧-click, ⇧↑↓←→    | Stretch the selection over a range     |
 | ⌘↑↓←→             | Go to the first / last row or column   |
 | ⌘A                | Select every cell                      |

@@ -1,3 +1,5 @@
+import type { QueryResult } from "../../bindings/QueryResult";
+
 /** A cell is JSON, so it can be anything. */
 export function formatCell(value: unknown): string {
   if (value === null) return "NULL";
@@ -89,6 +91,13 @@ export function inTimeZone(value: unknown, timeZone: string): unknown {
     `${pad(wall.getUTCHours())}:${pad(wall.getUTCMinutes())}:${pad(wall.getUTCSeconds())}` +
     (digits === "" ? "" : `.${digits}`) +
     offsetText
+  );
+}
+
+/** A result's rows with their points in time as they read in `timeZone`. */
+export function rowsInTimeZone({ columns, rows }: QueryResult, timeZone: string): unknown[][] {
+  return rows.map((row) =>
+    row.map((cell, column) => (columns[column]?.instant ? inTimeZone(cell, timeZone) : cell)),
   );
 }
 

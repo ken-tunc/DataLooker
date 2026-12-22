@@ -45,6 +45,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
   {
     title: "Results",
     shortcuts: [
+      { keys: ["⌘F"], what: "Search a query's rows" },
       { keys: ["⇧-click", "⇧↑↓←→"], what: "Stretch the selection over a range" },
       { keys: ["⌘↑↓←→"], what: "Go to the first / last row or column" },
       { keys: ["⌘A"], what: "Select every cell" },
