@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import type { SchemaTree } from "../../bindings/SchemaTree";
-import { type Replies, renderApp, stubIpc } from "../../test/harness";
+import { followPointer, type Replies, renderApp, stubIpc } from "../../test/harness";
 import { TableSearchPalette } from "./TableSearchPalette";
 
 const table = (name: string) => ({ name, kind: "table" as const, columns: [], comment: null });
@@ -77,6 +77,33 @@ describe("TableSearchPalette", () => {
 
     await find.fill("people");
     await userEvent.keyboard("{Control>}n{/Control}{Control>}p{/Control}{Enter}");
+
+    expect(onOpenTable).toHaveBeenCalledWith("public", "people");
+  });
+
+  it("selects the table the pointer moves to", async () => {
+    const { screen, find, onOpenTable } = await palette();
+
+    await find.fill("people");
+    // From elsewhere: an earlier test can have left the pointer on this very spot.
+    await userEvent.hover(find);
+    await userEvent.hover(screen.getByRole("option", { name: /people_daily/ }));
+    await userEvent.keyboard("{Enter}");
+
+    expect(onOpenTable).toHaveBeenCalledWith("analytics", "people_daily");
+  });
+
+  it("keeps the selection when the list changes under a resting pointer", async () => {
+    const { screen, find, onOpenTable } = await palette();
+    const option = followPointer();
+
+    await userEvent.hover(find);
+    await userEvent.hover(screen.getByRole("option").nth(1));
+    await find.fill("zzz");
+    await expect.poll(option).toBeNull();
+    await find.fill("people");
+    await expect.poll(() => option()?.textContent).toContain("people_daily");
+    await userEvent.keyboard("{Enter}");
 
     expect(onOpenTable).toHaveBeenCalledWith("public", "people");
   });
