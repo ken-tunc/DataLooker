@@ -91,7 +91,8 @@ pub struct Described {
 }
 
 /// A foreign key: a row of `from` names a row of `to` where each of
-/// `from_columns` equals the one of `to_columns` in the same place.
+/// `from_columns` equals the one of `to_columns` in the same place, but for the
+/// last pair where `period` is true.
 #[derive(Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct Joined {
     pub name: String,
@@ -108,6 +109,10 @@ pub struct Joined {
     /// True when no two rows name the same one, so the join repeats no row.
     /// On BigQuery this is declared, not enforced: rows may still repeat.
     pub one_to_one: bool,
+    /// True when the last column at each end is a range of time or the like.
+    /// Join that pair with `&&` (overlaps), not `=`: a row may name several,
+    /// whose ranges together cover its own.
+    pub period: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
@@ -510,6 +515,7 @@ fn joined(keys: Vec<ForeignKey>) -> Vec<Joined> {
             to_columns: key.to_columns,
             optional: key.optional,
             one_to_one: key.one_to_one,
+            period: key.period,
         })
         .collect()
 }
@@ -779,6 +785,7 @@ mod live {
             to_columns: vec!["id".into()],
             optional: false,
             one_to_one: false,
+            period: false,
         };
         assert!(orders.foreign_keys.is_empty());
         assert_eq!(orders.referenced_by, [line_of]);

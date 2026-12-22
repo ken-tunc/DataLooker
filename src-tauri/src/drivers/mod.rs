@@ -247,6 +247,10 @@ pub struct ForeignKey {
     pub optional: bool,
     /// No two rows name the same one, since the key's columns are unique.
     pub one_to_one: bool,
+    /// The last pair of columns are ranges that overlap rather than equal each
+    /// other: PostgreSQL 18's `PERIOD`. Only an agent is told.
+    #[serde(skip)]
+    pub period: bool,
 }
 
 /// What tells one table's rows apart, and the foreign keys at either end of it.
