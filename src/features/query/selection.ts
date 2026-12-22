@@ -66,10 +66,16 @@ export type GridSelection = ReturnType<typeof useGridSelection>;
 
 /**
  * The selected range and every way the reader changes it: a click, a
- * shift-click, a drag, the arrows and ⌘A.
+ * shift-click, a drag, the arrows and ⌘A. It is let go when the rows are put
+ * in another `order`, where the same places hold other cells.
  */
-export function useGridSelection(onSelectRow?: (row: number | null) => void) {
+export function useGridSelection(order: string, onSelectRow?: (row: number | null) => void) {
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [selectedIn, setSelectedIn] = useState(order);
+  if (selectedIn !== order) {
+    setSelectedIn(order);
+    setSelection(null);
+  }
   const dragging = useRef(false);
   const bounds = selection && boundsOf(selection);
 
@@ -109,7 +115,12 @@ export function useGridSelection(onSelectRow?: (row: number | null) => void) {
       return true;
     }
     const arrow = ARROWS[event.key];
-    if (!arrow || !selection) return false;
+    if (!arrow || last.row < 0) return false;
+    if (!selection) {
+      const first = { row: 0, column: 0 };
+      select((event.metaKey && arrowTarget(first, arrow, true, last)) || first);
+      return true;
+    }
     // Shift stretches the range from its far corner.
     const from = event.shiftKey ? selection.focus : selection.anchor;
     const next = arrowTarget(from, arrow, event.metaKey, last);

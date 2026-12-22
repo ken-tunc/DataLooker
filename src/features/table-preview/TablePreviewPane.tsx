@@ -134,7 +134,9 @@ export function TablePreviewPane({
     setTraveling(!traveling);
   }
 
-  function sortBy(column: string) {
+  function sortBy(index: number) {
+    const column = shown?.columns[index]?.name;
+    if (column === undefined) return;
     onView({
       sort:
         tab.sort?.column === column
@@ -320,7 +322,12 @@ export function TablePreviewPane({
             {shown && shown.columns.length > 0 ? (
               <ResultGrid
                 result={shown}
-                sort={tab.sort}
+                sort={
+                  tab.sort && {
+                    column: shown.columns.findIndex(({ name }) => name === tab.sort?.column),
+                    descending: tab.sort.descending,
+                  }
+                }
                 onSortColumn={sortBy}
                 onSelectRow={selectRow}
                 editing={grid}

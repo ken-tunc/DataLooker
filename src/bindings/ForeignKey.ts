@@ -15,7 +15,8 @@ optional: boolean,
  */
 one_to_one: boolean, 
 /**
- * The last pair of columns are ranges that overlap rather than equal each
- * other: PostgreSQL 18's `PERIOD`.
+ * The last column of each end is a range, declared with `PERIOD`: the rows
+ * named are those whose ranges cover the reference's between them, not
+ * one that equals it.
  */
-period: boolean, };
+temporal: boolean, };

@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, Link2 } from "lucide-react";
 import type { PointerEvent } from "react";
 import type { QueryResult } from "../../bindings/QueryResult";
-import type { Sort } from "../../bindings/Sort";
+import type { ColumnSort } from "./arrange";
 
 type Column = QueryResult["columns"][number];
 
@@ -19,8 +19,8 @@ export function GridHeader({
   widths: number[];
   /** What a foreign key column names. */
   references?: ReadonlyMap<string, string>;
-  sort: Sort | null | undefined;
-  onSort?: (column: string) => void;
+  sort: ColumnSort | null | undefined;
+  onSort?: (column: number) => void;
   onResizeStart: (event: PointerEvent<HTMLElement>, index: number) => void;
   onResizeReset: (index: number) => void;
 }) {
@@ -33,7 +33,7 @@ export function GridHeader({
           key={`${index}-${column.name}`}
           role="columnheader"
           aria-sort={
-            sort?.column !== column.name ? undefined : sort.descending ? "descending" : "ascending"
+            sort?.column !== index ? undefined : sort.descending ? "descending" : "ascending"
           }
           className="relative shrink-0 px-3 py-1 font-sans font-medium"
           style={{ width: widths[index] }}
@@ -45,8 +45,8 @@ export function GridHeader({
           <HeaderLabel
             column={column}
             foreignKey={references?.has(column.name) ?? false}
-            sorted={sort?.column === column.name ? sort : null}
-            onSort={onSort}
+            sorted={sort?.column === index ? sort : null}
+            onSort={onSort && (() => onSort(index))}
           />
           <div
             role="separator"
@@ -70,8 +70,8 @@ function HeaderLabel({
 }: {
   column: Column;
   foreignKey: boolean;
-  sorted: Sort | null;
-  onSort?: (column: string) => void;
+  sorted: ColumnSort | null;
+  onSort?: () => void;
 }) {
   const label = (
     <>
@@ -94,7 +94,7 @@ function HeaderLabel({
     <button
       type="button"
       className="block w-full cursor-pointer truncate text-left"
-      onClick={() => onSort(column.name)}
+      onClick={onSort}
     >
       {label}
     </button>

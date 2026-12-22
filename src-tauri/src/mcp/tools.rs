@@ -515,7 +515,7 @@ fn joined(keys: Vec<ForeignKey>) -> Vec<Joined> {
             to_columns: key.to_columns,
             optional: key.optional,
             one_to_one: key.one_to_one,
-            period: key.period,
+            period: key.temporal,
         })
         .collect()
 }

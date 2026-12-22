@@ -154,7 +154,7 @@ fn declared(found: api::Table, dataset: &str, table: &str) -> TableKeys {
                     && primary_key
                         .iter()
                         .all(|column| from_columns.contains(column)),
-                period: false,
+                temporal: false,
                 from_columns,
                 to_schema: key.referenced_table.dataset_id,
                 to_table: key.referenced_table.table_id,
@@ -483,7 +483,7 @@ mod tests {
             to_columns: vec![to[1].into()],
             optional,
             one_to_one: false,
-            period: false,
+            temporal: false,
         };
         let keys = declared(found, "shop", "lines");
         assert_eq!(keys.primary_key, ["order_id", "line"]);
