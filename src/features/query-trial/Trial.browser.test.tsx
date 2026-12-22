@@ -115,6 +115,14 @@ describe("trying a change", () => {
     expect(lines()[0]).toEqual(["7", "gift", "NULL"]);
   });
 
+  it("starts on Enter off production", async () => {
+    const { screen } = await shell(postgres);
+
+    await screen.getByRole("button", { name: "Try", exact: true }).click();
+
+    await expect.element(screen.getByRole("button", { name: "Try and roll back" })).toHaveFocus();
+  });
+
   it("runs nothing when the reader backs out", async () => {
     const { ipc, screen } = await shell(postgres);
 

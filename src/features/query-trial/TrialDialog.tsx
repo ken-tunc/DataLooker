@@ -15,11 +15,15 @@ type Props = {
  */
 export function TrialDialog({ connectionId, sql, onTry, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const first = useRef<HTMLButtonElement>(null);
   const heading = useId();
   const production = useProduction(connectionId);
 
   useEffect(() => {
     dialog.current?.showModal();
+    // `autoFocus` runs while the dialog is still closed, and `showModal` then
+    // focuses whichever button comes first.
+    first.current?.focus();
   }, []);
 
   return (
@@ -50,6 +54,7 @@ export function TrialDialog({ connectionId, sql, onTry, onClose }: Props) {
             A rollback does not give back the numbers it took from a sequence, or undo what a
             trigger does outside the database.
           </li>
+          <li>What a trigger writes to other tables is counted, except a TRUNCATE.</li>
         </ul>
         <SqlText className="max-h-48">{sql}</SqlText>
         <div className="modal-action mt-0">
@@ -57,7 +62,7 @@ export function TrialDialog({ connectionId, sql, onTry, onClose }: Props) {
           <button
             type="button"
             className="btn btn-sm btn-ghost"
-            autoFocus={production}
+            ref={production ? first : null}
             onClick={() => dialog.current?.close()}
           >
             Cancel
@@ -65,7 +70,7 @@ export function TrialDialog({ connectionId, sql, onTry, onClose }: Props) {
           <button
             type="button"
             className="btn btn-sm btn-primary"
-            autoFocus={!production}
+            ref={production ? null : first}
             onClick={() => {
               onTry();
               dialog.current?.close();

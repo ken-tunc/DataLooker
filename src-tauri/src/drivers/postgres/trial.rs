@@ -7,14 +7,16 @@
 //! numbers, whatever a trigger does outside the database — stays done.
 
 use std::collections::{BTreeSet, HashMap};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures_util::TryStreamExt;
 use pg_query::protobuf::{OnConflictAction, RangeVar, ScanToken, Token};
 use pg_query::NodeEnum;
 use sqlx::postgres::types::Oid;
 use sqlx::postgres::{PgColumn, PgRow};
-use sqlx::{AssertSqlSafe, Executor, PgConnection, Row, SqlSafeStr, Statement, ValueRef};
+use sqlx::{
+    AssertSqlSafe, Connection, Executor, PgConnection, Row, SqlSafeStr, Statement, ValueRef,
+};
 
 use crate::drivers::postgres::query::described;
 use crate::drivers::postgres::value::row_to_json;
@@ -58,7 +60,8 @@ const TARGET: &str = "
 ";
 
 /// What this transaction wrote, whatever wrote it. A partition is counted as
-/// the table it is part of.
+/// the table it is part of. The server keeps no such count of a
+/// `TRUNCATE`, which the dialog says.
 const WRITES: &str = "
     SELECT s.relid, r.oid AS root, n.nspname::text AS schema, r.relname::text AS name,
            s.n_tup_ins, s.n_tup_upd, s.n_tup_del
@@ -186,7 +189,8 @@ impl<'a> Change<'a> {
             .map_err(|e| DriverError::Refused(format!("it cannot be read: {e}")))?
             .tokens;
         let outer = outside_parentheses(&tokens);
-        // Reserved words, so outside parentheses each can only be the clause.
+        // Reserved words, so outside parentheses, and not a label, each can only
+        // be the clause.
         let at = |word: Token| {
             outer
                 .iter()
@@ -227,7 +231,14 @@ impl<'a> Change<'a> {
     /// The text is added to rather than written out again from its parse tree,
     /// so what runs is what the reader reads. A line break goes before each
     /// addition, since the text may end in a comment.
-    fn returning(&self, server_returns_both: bool) -> Result<(String, Sides), DriverError> {
+    ///
+    /// `table` is the changed table with its schema: a bare name could be read
+    /// as one of the statement's own `WITH` queries.
+    fn returning(
+        &self,
+        server_returns_both: bool,
+        table: &str,
+    ) -> Result<(String, Sides), DriverError> {
         let row = quote(match &self.table.alias {
             Some(alias) => &alias.aliasname,
             None => &self.table.relname,
@@ -257,16 +268,16 @@ impl<'a> Change<'a> {
                         .into(),
                 ))
             }
-            Kind::Update => (self.joined_to_itself(&row), Sides::Both),
+            Kind::Update => (self.joined_to_itself(&row, table), Sides::Both),
         })
     }
 
     /// Before PostgreSQL 18 an `UPDATE` returns only the new row, so the old
     /// one is joined to it by its place on disk, which every row has, key or
     /// no key. The old row travels as one column, so no name the statement
-    /// uses becomes ambiguous.
-    fn joined_to_itself(&self, row: &str) -> String {
-        let table = self.table_name();
+    /// uses becomes ambiguous, and its alias is one no column is likely to
+    /// have, since a column would be read before the row.
+    fn joined_to_itself(&self, row: &str, table: &str) -> String {
         let (head, filter) = match self.filter {
             Some(at) => (
                 &self.sql[..at],
@@ -276,8 +287,9 @@ impl<'a> Change<'a> {
         };
         let from = if self.joins { "," } else { "FROM" };
         format!(
-            "{head}\n{from} (SELECT r.ctid AS datalooker_ctid, r.tableoid AS datalooker_table, \
-             r AS datalooker_row FROM {table} AS r) AS datalooker_old \
+            "{head}\n{from} (SELECT datalooker_r.ctid AS datalooker_ctid, \
+             datalooker_r.tableoid AS datalooker_table, datalooker_r AS datalooker_row \
+             FROM {table} AS datalooker_r) AS datalooker_old \
              WHERE datalooker_ctid = {row}.ctid AND datalooker_table = {row}.tableoid{filter}\n\
              RETURNING {row}.tableoid, true, (datalooker_old.datalooker_row).*, {row}.*"
         )
@@ -296,7 +308,12 @@ impl<'a> Change<'a> {
             )));
         }
         let version: i32 = target.try_get("version")?;
-        let (sql, sides) = self.returning(version >= RETURNS_OLD_AND_NEW)?;
+        let schema: String = target.try_get("schema")?;
+        let table: String = target.try_get("name")?;
+        let (sql, sides) = self.returning(
+            version >= RETURNS_OLD_AND_NEW,
+            &format!("{}.{}", quote(&schema), quote(&table)),
+        )?;
 
         // A transaction before this one may not have reported its writes yet,
         // and they would be counted with this one's.
@@ -311,6 +328,16 @@ impl<'a> Change<'a> {
                 rows.take(&row)?;
             }
         }
+        // The server's limit is per statement, and the locks are held across
+        // both. Zero would mean no limit.
+        let left = Duration::from_secs(RUN_SECONDS.into())
+            .saturating_sub(started.elapsed())
+            .as_millis()
+            .max(1);
+        conn.execute(AssertSqlSafe(format!(
+            "SET LOCAL statement_timeout = {left}"
+        )))
+        .await?;
         // A deferred constraint is checked at COMMIT, which never comes.
         conn.execute("SET CONSTRAINTS ALL IMMEDIATE").await?;
         let elapsed = started.elapsed();
@@ -320,13 +347,17 @@ impl<'a> Change<'a> {
             Some(columns) => columns,
             None => {
                 let statement = conn.prepare(AssertSqlSafe(sql).into_sql_str()).await?;
-                described(sides.one(statement.columns()))
+                let columns = described(sides.one(statement.columns()));
+                // `prepare` keeps the statement, and the next trial of it would
+                // fail had the table gained a column since.
+                conn.clear_cached_statements().await?;
+                columns
             }
         };
         let also = also(before, after, &rows.written);
         Ok(Trial {
-            schema: target.try_get("schema")?,
-            table: target.try_get("name")?,
+            schema,
+            table,
             columns,
             primary_key: target.try_get("primary_key")?,
             changed_columns: rows.changed.into_iter().collect(),
@@ -341,17 +372,28 @@ impl<'a> Change<'a> {
     }
 }
 
+/// Labels are left out too: after `AS` or a dot even a reserved word is a name.
 fn outside_parentheses(tokens: &[ScanToken]) -> Vec<&ScanToken> {
     const OPEN: i32 = '(' as i32;
     const CLOSE: i32 = ')' as i32;
+    const DOT: i32 = '.' as i32;
     let mut depth = 0usize;
+    let mut before_label = false;
     tokens
         .iter()
         .filter(|token| {
+            !matches!(
+                Token::try_from(token.token),
+                Ok(Token::SqlComment | Token::CComment)
+            )
+        })
+        .filter(|token| {
+            let is_label = before_label;
+            before_label = token.token == DOT || token.token == Token::As as i32;
             match token.token {
                 OPEN => depth += 1,
                 CLOSE => depth = depth.saturating_sub(1),
-                _ => return depth == 0,
+                _ => return depth == 0 && !is_label,
             }
             false
         })
@@ -579,7 +621,11 @@ mod tests {
     use super::*;
 
     fn joined(sql: &str) -> String {
-        Change::read(sql).unwrap().returning(false).unwrap().0
+        Change::read(sql)
+            .unwrap()
+            .returning(false, "\"s\".\"t\"")
+            .unwrap()
+            .0
     }
 
     #[test]
@@ -606,7 +652,7 @@ mod tests {
              INSERT INTO b AS x SELECT id FROM gone RETURNING id, (SELECT 1);",
         )
         .unwrap()
-        .returning(true)
+        .returning(true, "b")
         .unwrap();
 
         assert_eq!(sides, Sides::After);
@@ -621,7 +667,7 @@ mod tests {
     fn a_comment_at_the_end_swallows_nothing() {
         let (sql, _) = Change::read("DELETE FROM t -- all of it")
             .unwrap()
-            .returning(true)
+            .returning(true, "t")
             .unwrap();
         assert!(pg_query::parse(&sql, pg_query::ParserOptions::DEFAULT).is_ok());
         assert!(sql.contains("\nRETURNING"), "{sql}");
@@ -635,7 +681,7 @@ mod tests {
         // `FROM` outside parentheses is not always the clause.
         let alone = joined("UPDATE s.t SET a = b IS DISTINCT FROM c");
         assert!(alone.contains("c\nFROM (SELECT"), "{alone}");
-        assert!(alone.contains(r#"FROM "s"."t" AS r"#), "{alone}");
+        assert!(alone.contains(r#"FROM "s"."t" AS datalooker_r"#), "{alone}");
 
         let with_another = joined("UPDATE t SET a = u.a FROM u WHERE u.id = t.id");
         assert!(
@@ -651,17 +697,28 @@ mod tests {
     }
 
     #[test]
+    fn a_label_is_not_taken_for_a_clause() {
+        let sql =
+            joined("UPDATE t SET a = u.where FROM f() AS u (\"where\" int) WHERE u.where = 1");
+        assert!(sql.contains("AND (\n u.where = 1\n)"), "{sql}");
+        assert!(sql.contains("a = u.where FROM"), "{sql}");
+
+        let sql = "INSERT INTO t SELECT 1 AS /* so */ returning FROM u";
+        assert_eq!(Change::read(sql).unwrap().sql, sql);
+    }
+
+    #[test]
     fn an_upsert_needs_a_server_that_says_what_was_there() {
         let sql = "INSERT INTO t VALUES (1) ON CONFLICT (id) DO UPDATE SET n = 2";
         let change = Change::read(sql).unwrap();
-        assert!(change.returning(true).is_ok());
+        assert!(change.returning(true, "t").is_ok());
         assert!(matches!(
-            change.returning(false),
+            change.returning(false, "t"),
             Err(DriverError::Refused(_))
         ));
 
         let nothing = "INSERT INTO t VALUES (1) ON CONFLICT DO NOTHING";
-        assert!(Change::read(nothing).unwrap().returning(false).is_ok());
+        assert!(Change::read(nothing).unwrap().returning(false, "t").is_ok());
     }
 }
 
@@ -692,7 +749,9 @@ mod live {
         run(session, sql).await.unwrap().rows
     }
 
-    fn sides(trial: &Trial) -> Vec<(Option<Vec<Value>>, Option<Vec<Value>>)> {
+    type Cells = Option<Vec<Value>>;
+
+    fn sides(trial: &Trial) -> Vec<(Cells, Cells)> {
         trial
             .rows
             .iter()
@@ -762,6 +821,10 @@ mod live {
         );
     }
 
+    fn real_table(name: &str) -> String {
+        format!("pg_temp.{}", quote(name))
+    }
+
     /// The statement an older server is sent runs on a newer one too, so both
     /// are held to the same answers here.
     #[tokio::test(flavor = "multi_thread")]
@@ -782,6 +845,8 @@ mod live {
                 "CREATE TEMPORARY TABLE late PARTITION OF keyless
                  FOR VALUES FROM ('2026-02-01') TO ('2026-03-01')",
                 "INSERT INTO keyless VALUES (1, '2026-01-05'), (1, '2026-01-05'), (2, '2026-02-05')",
+                "CREATE TEMPORARY TABLE odd (r int, \"where\" int)",
+                "INSERT INTO odd VALUES (1, 2)",
             ],
         )
         .await;
@@ -791,11 +856,15 @@ mod live {
             "UPDATE items AS i SET name = o.name FROM items o WHERE o.id = i.id + 1",
             "UPDATE keyless SET day = '2026-02-10' WHERE id = 1 -- moves partition",
             "WITH one AS (SELECT 1 AS n) UPDATE keyless SET id = n + 5 FROM one RETURNING id",
+            "UPDATE odd SET r = odd.where WHERE r = 1",
+            "WITH items AS (SELECT 1 AS n) UPDATE items SET price = 9 WHERE id = 1",
         ] {
             let change = Change::read(sql).unwrap();
             let mut answers = Vec::new();
             for server_returns_both in [true, false] {
-                let (rewritten, sides) = change.returning(server_returns_both).unwrap();
+                let (rewritten, sides) = change
+                    .returning(server_returns_both, &real_table(&change.table.relname))
+                    .unwrap();
                 let mut read = session
                     .with_connection(&CancellationToken::new(), async |conn| {
                         conn.execute("BEGIN").await?;
@@ -855,6 +924,11 @@ mod live {
             .unwrap();
         assert!(none.rows.is_empty());
         assert_eq!(none.columns.len(), 3);
+        set_up(&session, &["ALTER TABLE items ADD COLUMN size int"]).await;
+        let wider = attempt(&session, "DELETE FROM items WHERE id = 99")
+            .await
+            .unwrap();
+        assert_eq!(wider.columns.len(), 4);
 
         assert_eq!(rows(&session, "SELECT id FROM items").await.len(), 3);
     }
@@ -961,6 +1035,33 @@ mod live {
             "{refused:?}"
         );
         assert_eq!(session.transaction_state(), TransactionState::Idle);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_deadline_covers_what_was_deferred() {
+        let Some(session) = session_or_skip().await else {
+            return;
+        };
+        set_up(
+            &session,
+            &[
+                "CREATE TEMPORARY TABLE slow (n int)",
+                "CREATE FUNCTION pg_temp.wait() RETURNS trigger LANGUAGE plpgsql AS
+                 $$ BEGIN PERFORM pg_sleep(6); RETURN NEW; END $$",
+                "CREATE TRIGGER now BEFORE INSERT ON slow
+                 FOR EACH ROW EXECUTE FUNCTION pg_temp.wait()",
+                "CREATE CONSTRAINT TRIGGER later AFTER INSERT ON slow
+                 DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.wait()",
+            ],
+        )
+        .await;
+
+        let refused = attempt(&session, "INSERT INTO slow VALUES (1)").await;
+
+        assert!(
+            matches!(&refused, Err(AppError::Conflict(e)) if e.contains("still running")),
+            "{refused:?}"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
