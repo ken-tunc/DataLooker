@@ -52,7 +52,13 @@ const TIMES = new Set(["DATE", "TIME", "TIMESTAMP", "TIMESTAMPTZ", "DATETIME"]);
 /** Reads each value once, not once per comparison, and compares them by place. */
 type Comparing = (values: unknown[]) => (a: number, b: number) => number;
 
+/** An array's type, as PostgreSQL's driver names it and as BigQuery's does. */
+const ARRAY = /^(?:(.+)\[\]|ARRAY<(.+)>)$/;
+
 function comparing(typeName: string): Comparing {
+  const array = ARRAY.exec(typeName);
+  if (array) return comparingArrays(array[1] ?? array[2] ?? "");
+  if (typeName === "INTERVAL") return by(readInterval, compareIntervals);
   if (NUMBERS.has(typeName)) return by(readNumber, compareNumbers);
   if (TIMES.has(typeName)) return by(readTime, compareTimes);
   return by(readOther, compareOthers);
@@ -116,6 +122,61 @@ function readTime(value: unknown): TimeKey {
 function compareTimes(a: TimeKey, b: TimeKey): number {
   if (a.year !== b.year) return a.year < b.year ? -1 : 1;
   return a.rest === b.rest ? 0 : a.rest < b.rest ? -1 : 1;
+}
+
+/** `Y-M D H:M:S.F`, unpadded, each of the three with a sign of its own. */
+const INTERVAL = /^(-?)(\d+)-(\d+) (-?\d+) (-?)(\d+):(\d+):(\d+)(?:\.(\d{1,9}))?$/;
+
+/**
+ * An interval in nanoseconds, a month as 30 days, which is how BigQuery orders
+ * them. PostgreSQL's never cross, so any other text is one placeholder.
+ */
+function readInterval(value: unknown): bigint {
+  const parts = INTERVAL.exec(formatCell(value));
+  if (!parts) return 0n;
+  const [, before = "", years, months, days, back = "", hours, minutes, seconds, fraction = ""] =
+    parts;
+  const wholeDays =
+    Number(`${before}1`) * (Number(years) * 12 + Number(months)) * 30 + Number(days);
+  const clock = (Number(hours) * 60 + Number(minutes)) * 60 + Number(seconds);
+  const nanoseconds = BigInt(clock) * 1_000_000_000n + BigInt(fraction.padEnd(9, "0"));
+  return BigInt(wholeDays) * 86_400_000_000_000n + (back === "" ? nanoseconds : -nanoseconds);
+}
+
+function compareIntervals(a: bigint, b: bigint): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Element by element, a NULL after any value and the shorter of two that agree
+ * first, as PostgreSQL orders arrays. One that crossed as text comes last.
+ */
+function comparingArrays(elementType: string): Comparing {
+  // A document may be an array itself, which is not a dimension of this one.
+  const depth = elementType === "JSON" || elementType === "JSONB" ? 0 : Infinity;
+  return (values) => {
+    const elements: unknown[] = [];
+    // Where each array's elements lie among all of them, so each is read once.
+    const spans = values.map((value) => {
+      if (!Array.isArray(value)) return null;
+      const start = elements.length;
+      for (const element of value.flat(depth)) elements.push(element);
+      return { start, length: elements.length - start };
+    });
+    const order = comparing(elementType)(elements);
+    const others = by(readOther, compareOthers)(values);
+    return (a, b) => {
+      const [x, y] = [spans[a], spans[b]];
+      if (!x || !y) return x ? -1 : y ? 1 : others(a, b);
+      for (let at = 0; at < Math.min(x.length, y.length); at++) {
+        const [i, j] = [x.start + at, y.start + at];
+        const nulls = Number(elements[i] === null) - Number(elements[j] === null);
+        const difference = nulls || (elements[i] === null ? 0 : order(i, j));
+        if (difference !== 0) return difference;
+      }
+      return x.length - y.length;
+    };
+  };
 }
 
 /** Text in the order the reader's language gives it, not by code point. */
@@ -226,6 +287,47 @@ if (import.meta.vitest) {
         "infinity",
       ];
       expect(sorted("DATE", [...inOrder].reverse())).toEqual(inOrder);
+    });
+
+    it("sorts an interval by how long it is", () => {
+      const inOrder = [
+        "-1-2 0 0:0:0",
+        "0-0 -1 0:0:0",
+        "0-0 0 -10:0:0",
+        "0-0 0 -0:0:0.5",
+        "0-0 0 0:0:0.25",
+        "0-0 0 0:0:0.5",
+        "0-0 9 0:0:0",
+        "0-0 10 0:0:0",
+        "0-1 0 0:0:0",
+        "0-0 31 0:0:0",
+      ];
+      expect(sorted("INTERVAL", [...inOrder].reverse())).toEqual(inOrder);
+      // As long as each other, so they stay as they came.
+      const equal = ["0-0 30 0:0:0", "0-1 0 0:0:0", "0-0 0 720:0:0"];
+      expect(sorted("INTERVAL", equal)).toEqual(equal);
+    });
+
+    it("sorts an array element by element, as its elements sort", () => {
+      const inOrder = [[], [9], [9, 1], [9, null], [10], [null]];
+      for (const type of ["INT4[]", "ARRAY<INT64>"]) {
+        expect(sorted(type, [...inOrder].reverse())).toEqual(inOrder);
+      }
+      expect(sorted("NUMERIC[]", [["10"], ["9.5"]])).toEqual([["9.5"], ["10"]]);
+      expect(sorted("TIME[]", [["10:00:00.0"], ["9:30:00.0"]])).toEqual([
+        ["9:30:00.0"],
+        ["10:00:00.0"],
+      ]);
+      expect(sorted("ARRAY<INTERVAL>", [["0-0 10 0:0:0"], ["0-0 9 0:0:0"]])).toEqual([
+        ["0-0 9 0:0:0"],
+        ["0-0 10 0:0:0"],
+      ]);
+    });
+
+    it("sorts arrays of more dimensions, and puts one sent as text last", () => {
+      const inOrder = [[[1, 9]], [[1, 10]], [[2, 0]], "[0:0]={1}"];
+      expect(sorted("INT4[]", [...inOrder].reverse())).toEqual(inOrder);
+      expect(sorted("JSONB[]", [[10], [[1]], [9]])).toEqual([[9], [10], [[1]]]);
     });
 
     it("keeps NULL last and equal rows as they came, in both directions", () => {
