@@ -11,7 +11,12 @@ use crate::drivers::{ForeignKey, TableKeys};
 /// At most one row can hold a given reference when a unique index covers no
 /// column but the key's. A partial index says so only of some rows, and an
 /// expression, which `indkey` holds as 0, is not a column. `indkey` lists the
-/// columns an index only `INCLUDE`s after those it is on.
+/// columns an index only `INCLUDE`s after those it is on. A key over a period
+/// is never one to one: a unique one keeps periods apart, and many can still
+/// fall within the one they name.
+///
+/// `conperiod` is read through JSON because a server before 18 has no such
+/// column.
 macro_rules! foreign_keys_where {
     ($condition:literal) => {
         concat!(
@@ -33,15 +38,19 @@ macro_rules! foreign_keys_where {
            OR EXISTS (SELECT 1 FROM pg_attribute a
                        WHERE a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey)
                          AND NOT a.attnotnull) AS optional,
-           EXISTS (SELECT 1 FROM pg_index i
-                    WHERE i.indrelid = k.conrelid AND i.indisunique AND i.indisvalid
-                      AND i.indpred IS NULL
-                      AND (i.indkey::int2[])[0:i.indnkeyatts - 1] <@ k.conkey) AS one_to_one
+           NOT o.period
+           AND EXISTS (SELECT 1 FROM pg_index i
+                        WHERE i.indrelid = k.conrelid AND i.indisunique AND i.indisvalid
+                          AND i.indpred IS NULL
+                          AND (i.indkey::int2[])[0:i.indnkeyatts - 1] <@ k.conkey) AS one_to_one,
+           o.period
       FROM pg_constraint k
       JOIN pg_class f ON f.oid = k.conrelid
       JOIN pg_namespace fn ON fn.oid = f.relnamespace
       JOIN pg_class t ON t.oid = k.confrelid
       JOIN pg_namespace tn ON tn.oid = t.relnamespace
+     CROSS JOIN LATERAL (
+           SELECT coalesce((to_jsonb(k) ->> 'conperiod')::boolean, false) AS period) o
      WHERE k.contype = 'f' AND ",
             $condition,
             "
@@ -133,6 +142,7 @@ fn foreign_key(row: &PgRow) -> Result<ForeignKey, sqlx::Error> {
         to_columns: row.try_get("to_columns")?,
         optional: row.try_get("optional")?,
         one_to_one: row.try_get("one_to_one")?,
+        period: row.try_get("period")?,
     })
 }
 
@@ -198,6 +208,46 @@ mod live {
 
         assert!(unchecked.foreign_keys[0].optional);
         assert!(!checked.foreign_keys[0].optional);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_key_over_a_period_says_so_and_is_not_one_to_one() {
+        let Some(session) = session_or_skip().await else {
+            return;
+        };
+        let version = run(
+            &session,
+            "SELECT current_setting('server_version_num')::int >= 180000",
+        )
+        .await
+        .unwrap();
+        if version.rows != [[serde_json::json!(true)]] {
+            eprintln!("skipping: a foreign key has no PERIOD before PostgreSQL 18");
+            return;
+        }
+        for statement in [
+            "DROP SCHEMA IF EXISTS keys_period CASCADE",
+            "CREATE SCHEMA keys_period",
+            // Ranges alone, since a scalar beside one needs `btree_gist`.
+            "CREATE TABLE keys_period.rooms (room int4range, valid daterange, \
+                 PRIMARY KEY (room, valid WITHOUT OVERLAPS))",
+            "CREATE TABLE keys_period.bookings (room int4range, during daterange, \
+                 PRIMARY KEY (room, during WITHOUT OVERLAPS), \
+                 CONSTRAINT booked FOREIGN KEY (room, PERIOD during) \
+                 REFERENCES keys_period.rooms (room, PERIOD valid))",
+        ] {
+            run(&session, statement).await.unwrap();
+        }
+
+        let bookings = session.keys("keys_period", "bookings").await.unwrap();
+        run(&session, "DROP SCHEMA keys_period CASCADE")
+            .await
+            .unwrap();
+
+        let booked = &bookings.foreign_keys[0];
+        assert_eq!(booked.from_columns, ["room", "during"]);
+        assert!(booked.period);
+        assert!(!booked.one_to_one);
     }
 
     #[tokio::test(flavor = "multi_thread")]

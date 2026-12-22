@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use sqlx::SqlitePool;
 
@@ -167,6 +168,19 @@ impl Session {
         match self {
             Session::Postgres(session) => session.indexes(schema, table).await,
             Session::BigQuery(_) => Ok(Vec::new()),
+        }
+    }
+
+    /// `None` when a lock on the table outlasts `wait`.
+    pub async fn indexes_within(
+        &self,
+        schema: &str,
+        table: &str,
+        wait: Duration,
+    ) -> Result<Option<Vec<Index>>, AppError> {
+        match self {
+            Session::Postgres(session) => session.indexes_within(schema, table, wait).await,
+            Session::BigQuery(_) => Ok(Some(Vec::new())),
         }
     }
 

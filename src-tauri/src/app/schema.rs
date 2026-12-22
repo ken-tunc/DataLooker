@@ -66,10 +66,7 @@ impl App {
             let session = self.session_for(connection_id, Whose::Agent).await?;
             let (columns, keys) =
                 tokio::try_join!(session.columns(schema, table), session.keys(schema, table))?;
-            let indexes = tokio::time::timeout(INDEXES_WAIT, session.indexes(schema, table))
-                .await
-                .ok()
-                .transpose()?;
+            let indexes = session.indexes_within(schema, table, INDEXES_WAIT).await?;
             Ok(TableDescription {
                 columns,
                 keys,
@@ -237,6 +234,15 @@ mod tests {
         .await
         .unwrap();
         let locked = app.describe_table(&id, "public", &name).await;
+        let waiting = app
+            .execute_query(
+                &id,
+                &format!(
+                    "SELECT 1 FROM pg_locks WHERE NOT granted AND relation = '{name}'::regclass"
+                ),
+                "waiting",
+            )
+            .await;
         run(&app, &id, "ROLLBACK").await.unwrap();
         let free = app.describe_table(&id, "public", &name).await;
         run(&app, &id, &format!("DROP TABLE {name}")).await.unwrap();
@@ -245,6 +251,10 @@ mod tests {
         assert_eq!(locked.columns.len(), 1);
         assert_eq!(locked.keys.primary_key, ["id"]);
         assert!(locked.indexes.is_none());
+        assert!(
+            waiting.unwrap().rows.is_empty(),
+            "still queued for the lock"
+        );
         assert_eq!(free.unwrap().indexes.unwrap().len(), 1);
     }
 
