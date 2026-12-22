@@ -25,4 +25,8 @@ time_zone: string | null,
 /**
  * Mark it as production, where every statement that writes asks first.
  */
-production: boolean, };
+production: boolean, 
+/**
+ * Let agents see it and read what it holds.
+ */
+open_to_agents: boolean, };

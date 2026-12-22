@@ -82,6 +82,7 @@ mod tests {
                 command: command.map(str::to_string),
                 command_while_selected: false,
                 production: false,
+                open_to_agents: false,
                 time_zone: None,
             })
             .await
@@ -171,6 +172,7 @@ mod tests {
             command: command.map(str::to_string),
             command_while_selected: false,
             production: false,
+            open_to_agents: false,
             time_zone: None,
         };
 

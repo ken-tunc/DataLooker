@@ -58,6 +58,8 @@ pub struct ConnectionRecord {
     pub time_zone: Option<String>,
     /// Marked as production: every statement that writes asks first.
     pub production: bool,
+    /// Whether an agent may see it. One that may not is not told it exists.
+    pub open_to_agents: bool,
     pub created_at: String,
 }
 
@@ -68,11 +70,12 @@ pub struct ConnectionFields<'a> {
     pub command_while_selected: bool,
     pub time_zone: Option<&'a str>,
     pub production: bool,
+    pub open_to_agents: bool,
 }
 
 pub async fn list_all(pool: &SqlitePool) -> Result<Vec<ConnectionRecord>, AppError> {
     let rows = sqlx::query(
-        "SELECT id, label, config, command, command_while_selected, time_zone, production, created_at FROM connections
+        "SELECT id, label, config, command, command_while_selected, time_zone, production, open_to_agents, created_at FROM connections
          ORDER BY position, created_at, id",
     )
     .fetch_all(pool)
@@ -82,7 +85,7 @@ pub async fn list_all(pool: &SqlitePool) -> Result<Vec<ConnectionRecord>, AppErr
 
 pub async fn find_by_id(pool: &SqlitePool, id: &str) -> Result<Option<ConnectionRecord>, AppError> {
     let row = sqlx::query(
-        "SELECT id, label, config, command, command_while_selected, time_zone, production, created_at FROM connections WHERE id = ?1",
+        "SELECT id, label, config, command, command_while_selected, time_zone, production, open_to_agents, created_at FROM connections WHERE id = ?1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -97,8 +100,8 @@ pub async fn insert<'e>(
 ) -> Result<(), AppError> {
     // A new connection goes to the end of the rail.
     sqlx::query(
-        "INSERT INTO connections (id, label, config, command, command_while_selected, time_zone, production, position)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, (SELECT COALESCE(MAX(position) + 1, 0) FROM connections))",
+        "INSERT INTO connections (id, label, config, command, command_while_selected, time_zone, production, open_to_agents, position)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, (SELECT COALESCE(MAX(position) + 1, 0) FROM connections))",
     )
     .bind(id)
     .bind(fields.label)
@@ -107,6 +110,7 @@ pub async fn insert<'e>(
     .bind(fields.command_while_selected)
     .bind(fields.time_zone)
     .bind(fields.production)
+    .bind(fields.open_to_agents)
     .execute(executor)
     .await?;
     Ok(())
@@ -144,7 +148,7 @@ pub async fn update<'e>(
     let result = sqlx::query(
         "UPDATE connections
          SET label = ?2, config = ?3, command = ?4, command_while_selected = ?5, time_zone = ?6,
-             production = ?7
+             production = ?7, open_to_agents = ?8
          WHERE id = ?1",
     )
     .bind(id)
@@ -154,6 +158,7 @@ pub async fn update<'e>(
     .bind(fields.command_while_selected)
     .bind(fields.time_zone)
     .bind(fields.production)
+    .bind(fields.open_to_agents)
     .execute(executor)
     .await?;
     Ok(result.rows_affected() > 0)
@@ -184,6 +189,7 @@ fn row_to_record(row: &sqlx::sqlite::SqliteRow) -> Result<ConnectionRecord, AppE
         command_while_selected: row.try_get("command_while_selected")?,
         time_zone: row.try_get("time_zone")?,
         production: row.try_get("production")?,
+        open_to_agents: row.try_get("open_to_agents")?,
         created_at: row.try_get("created_at")?,
     })
 }
@@ -209,6 +215,7 @@ mod tests {
             command: None,
             command_while_selected: false,
             production: false,
+            open_to_agents: false,
             time_zone: None,
         }
     }
@@ -390,6 +397,87 @@ mod tests {
             positions,
             [("c".into(), 0), ("a".into(), 1), ("b".into(), 2)]
         );
+    }
+
+    #[tokio::test]
+    async fn connections_agents_could_read_stay_open_but_for_production() {
+        use std::borrow::Cow;
+        use std::str::FromStr;
+
+        use sqlx::sqlite::SqliteConnectOptions;
+        use sqlx::Connection;
+
+        const OPEN_TO_AGENTS: i64 = 12;
+        let mut db = sqlx::SqliteConnection::connect_with(
+            &SqliteConnectOptions::from_str("sqlite::memory:").unwrap(),
+        )
+        .await
+        .unwrap();
+        let mut migrator = sqlx::migrate!();
+        let every = migrator.migrations.to_vec();
+        migrator.migrations = Cow::Owned(
+            every
+                .iter()
+                .filter(|m| m.version < OPEN_TO_AGENTS)
+                .cloned()
+                .collect(),
+        );
+        migrator.run(&mut db).await.unwrap();
+        for (id, production) in [("live", true), ("staging", false)] {
+            sqlx::query(
+                "INSERT INTO connections (id, label, config, production) VALUES (?1, ?1, '{}', ?2)",
+            )
+            .bind(id)
+            .bind(production)
+            .execute(&mut db)
+            .await
+            .unwrap();
+        }
+
+        migrator.migrations = Cow::Owned(every);
+        migrator.run(&mut db).await.unwrap();
+        sqlx::query("INSERT INTO connections (id, label, config) VALUES ('new', 'new', '{}')")
+            .execute(&mut db)
+            .await
+            .unwrap();
+
+        let open: Vec<(String, bool)> =
+            sqlx::query_as("SELECT id, open_to_agents FROM connections ORDER BY id")
+                .fetch_all(&mut db)
+                .await
+                .unwrap();
+        assert_eq!(
+            open,
+            [
+                ("live".into(), false),
+                ("new".into(), false),
+                ("staging".into(), true)
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn being_open_to_agents_is_kept_and_can_be_taken_away() {
+        let pool = open_in_memory().await.unwrap();
+        let config = postgres_config();
+        insert(
+            &pool,
+            "id-1",
+            ConnectionFields {
+                open_to_agents: true,
+                ..fields("Local", &config)
+            },
+        )
+        .await
+        .unwrap();
+        let found = find_by_id(&pool, "id-1").await.unwrap().unwrap();
+        assert!(found.open_to_agents);
+
+        update(&pool, "id-1", fields("Local", &config))
+            .await
+            .unwrap();
+        let found = find_by_id(&pool, "id-1").await.unwrap().unwrap();
+        assert!(!found.open_to_agents);
     }
 
     #[tokio::test]

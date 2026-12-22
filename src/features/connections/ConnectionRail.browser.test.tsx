@@ -20,6 +20,7 @@ const local: ConnectionRecord = {
   command_while_selected: false,
   time_zone: null,
   production: false,
+  open_to_agents: false,
   created_at: "2026-09-20T00:00:00Z",
 };
 
@@ -347,6 +348,7 @@ describe("a connection of another kind", () => {
         command_while_selected: false,
         time_zone: null,
         production: false,
+        open_to_agents: false,
       });
   });
 
@@ -399,5 +401,28 @@ describe("a connection marked production", () => {
     await screen.getByRole("button", { name: "Save" }).click();
 
     await expect.poll(() => ipc.sent("save_connection")).toMatchObject({ production: true });
+  });
+});
+
+describe("a connection open to agents", () => {
+  it("is opened from the form, and closed there again", async () => {
+    const { ipc, screen, actions } = await sidebar({
+      list_connections: [local, { ...local, id: "id-2", label: "Shop", open_to_agents: true }],
+      save_connection: "id-1",
+    });
+
+    await actions("Local", "Edit");
+    await screen.getByLabelText(/^Open to agents/).click();
+    await screen.getByRole("button", { name: "Save" }).click();
+    await expect
+      .poll(() => ipc.sent("save_connection"))
+      .toMatchObject({ id: "id-1", open_to_agents: true });
+
+    await actions("Shop", "Edit");
+    await screen.getByLabelText(/^Open to agents/).click();
+    await screen.getByRole("button", { name: "Save" }).click();
+    await expect
+      .poll(() => ipc.sent("save_connection"))
+      .toMatchObject({ id: "id-2", open_to_agents: false });
   });
 });

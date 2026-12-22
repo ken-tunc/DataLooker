@@ -23,6 +23,7 @@ export type ConnectionFormValues = {
   commandWhileSelected: boolean;
   timeZone: string;
   production: boolean;
+  openToAgents: boolean;
 };
 
 export type FieldErrors = Partial<Record<keyof ConnectionFormValues, string>>;
@@ -48,6 +49,7 @@ export const EMPTY_FORM: ConnectionFormValues = {
   commandWhileSelected: false,
   timeZone: "",
   production: false,
+  openToAgents: false,
 };
 
 export type ParseResult =
@@ -116,6 +118,7 @@ export function parseConnectionForm(
       // Picked from the zones the webview knows, or blank for UTC.
       time_zone: values.timeZone === "" ? null : values.timeZone,
       production: values.production,
+      open_to_agents: values.openToAgents,
     },
   };
 }
@@ -140,6 +143,8 @@ export function formValuesFrom(record: ConnectionRecord, mode: FormMode): Connec
     timeZone: record.time_zone === "UTC" ? "" : (record.time_zone ?? ""),
     // A copy of production is production until the reader says otherwise.
     production: record.production,
+    // Opened knowingly, connection by connection: a copy may reach another database.
+    openToAgents: mode === "edit" && record.open_to_agents,
     ...(config.kind === "postgres"
       ? {
           host: config.host,
@@ -173,6 +178,7 @@ if (import.meta.vitest) {
     command_while_selected: true,
     time_zone: "Asia/Tokyo",
     production: true,
+    open_to_agents: true,
     created_at: "2026-09-20T00:00:00Z",
   };
 
@@ -213,6 +219,7 @@ if (import.meta.vitest) {
           command_while_selected: false,
           time_zone: null,
           production: false,
+          open_to_agents: false,
         },
       });
     });
@@ -339,8 +346,13 @@ if (import.meta.vitest) {
         commandWhileSelected: true,
         timeZone: "Asia/Tokyo",
         production: true,
+        openToAgents: false,
       });
       expect(formValuesFrom(record, "edit").label).toBe("Local");
+    });
+
+    it("keeps a connection open to agents when edited", () => {
+      expect(formValuesFrom(record, "edit").openToAgents).toBe(true);
     });
 
     it("shows a stored UTC as the blank choice it is", () => {
@@ -360,6 +372,7 @@ if (import.meta.vitest) {
           command: null,
           time_zone: null,
           production: false,
+          open_to_agents: false,
         },
         "edit",
       );

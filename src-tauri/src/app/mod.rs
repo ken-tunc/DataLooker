@@ -102,9 +102,21 @@ impl App {
     }
 
     async fn session_for(&self, id: &str, whose: Whose) -> Result<Arc<Session>, AppError> {
-        self.sessions
+        // Here rather than in each tool, so no way of reading for an agent can
+        // leave it out.
+        if whose == Whose::Agent {
+            self.open_to_agents(id).await?;
+        }
+        let session = self
+            .sessions
             .get(id, whose, &self.pool, self.secrets.as_ref())
-            .await
+            .await?;
+        // Again, because the keychain may have waited on the reader, who can
+        // close the connection to agents meanwhile.
+        if whose == Whose::Agent {
+            self.open_to_agents(id).await?;
+        }
+        Ok(session)
     }
 }
 
@@ -147,6 +159,7 @@ pub mod tests {
                 command: None,
                 command_while_selected: false,
                 production: false,
+                open_to_agents: true,
                 time_zone: None,
             })
             .await
