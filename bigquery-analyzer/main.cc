@@ -18,8 +18,8 @@ namespace {
 
 using json = nlohmann::json;
 
-constexpr char kVersion[] = "0.2.1";
-constexpr char kGoogleSql[] = "2026.10.3";
+constexpr char kVersion[] = "0.2.2";
+constexpr char kGoogleSql[] = "2026.12.3";
 
 // The most a message may claim to be, as on the app's side.
 constexpr size_t kMost = 16 * 1024 * 1024;

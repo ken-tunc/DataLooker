@@ -6,21 +6,48 @@ bazel_dep(name = "googlesql")
 # Bazel Central Registry, so the archive is named here rather than a version.
 archive_override(
     module_name = "googlesql",
-    integrity = "sha256-qOO8F7oWOnoGNkRbTCjZm7A/6oIidH7vOMknnofjkfo=",
-    strip_prefix = "googlesql-2026.10.3",
-    urls = ["https://github.com/google/googlesql/archive/refs/tags/2026.10.3.tar.gz"],
+    integrity = "sha256-o3N7duCnVcr3BVek/2SOGPAmZ+Zl7uHpyfX0f1jLRGs=",
+    strip_prefix = "googlesql-2026.12.3",
+    urls = ["https://github.com/google/googlesql/archive/refs/tags/2026.12.3.tar.gz"],
 )
 
-bazel_dep(name = "abseil-cpp", version = "20260107.0", repo_name = "absl")
-bazel_dep(name = "nlohmann_json", version = "3.12.0", repo_name = "json")
-bazel_dep(name = "googletest", version = "1.17.0", dev_dependency = True)
-bazel_dep(name = "toolchains_llvm", version = "1.5.0")
+bazel_dep(name = "abseil-cpp", version = "20260817.0", repo_name = "absl")
+bazel_dep(name = "nlohmann_json", version = "3.12.0.bcr.1", repo_name = "json")
+bazel_dep(name = "googletest", version = "1.18.0", dev_dependency = True)
+bazel_dep(name = "rules_cc", version = "0.2.22")
+bazel_dep(name = "rules_python", version = "2.4.1")
+bazel_dep(name = "toolchains_llvm", version = "1.13.0")
+
+# GoogleSQL's own override, repeated because Bazel applies one only from the
+# root module: its protobuf moved headers that grpc still looks for in the old
+# target.
+single_version_override(
+    module_name = "grpc",
+    patch_cmds = [
+        "sed -i.bak 's|\"@com_google_protobuf//upb/reflection\"|\"@com_google_protobuf//upb/reflection\", \"@com_google_protobuf//upb/reflection:reflection_cc\"|g' BUILD src/core/BUILD test/core/xds/BUILD && rm -f BUILD.bak src/core/BUILD.bak test/core/xds/BUILD.bak",
+    ],
+    version = "1.84.0",
+)
+
+# The Python GoogleSQL's build scripts have wheels for. Which one is the default
+# is also the root module's to say.
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(
+    is_default = True,
+    python_version = "3.11",
+)
 
 # GoogleSQL builds with its own clang rather than whatever the machine has, and
 # registers it only for itself, so a module that depends on it registers it too.
 llvm = use_extension("@toolchains_llvm//toolchain/extensions:llvm.bzl", "llvm")
 llvm.toolchain(
     name = "llvm_toolchain",
+    # Apple's linker on a Mac: LLVM 19's own cannot read the libraries of the
+    # macOS 27 SDK.
+    linker = {
+        "darwin-aarch64": "auto",
+        "darwin-x86_64": "auto",
+    },
     llvm_versions = {
         "": "21.1.0",
         "darwin-x86_64": "19.1.7",
