@@ -127,6 +127,7 @@ mod tests {
             to_columns: vec!["id".into()],
             optional: false,
             one_to_one: false,
+            temporal: false,
         };
 
         let kept = joined(
@@ -239,6 +240,7 @@ mod live {
             to_columns: columns[1].iter().map(ToString::to_string).collect(),
             optional: false,
             one_to_one: false,
+            temporal: false,
         };
         assert_eq!(
             diagram.foreign_keys,
