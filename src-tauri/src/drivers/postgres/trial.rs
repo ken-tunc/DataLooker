@@ -60,8 +60,8 @@ const TARGET: &str = "
 ";
 
 /// What this transaction wrote, whatever wrote it. A partition is counted as
-/// the table it is part of. The server keeps no such count of a
-/// `TRUNCATE`, which the dialog says.
+/// the table it is part of. The server keeps no such count of a `TRUNCATE`,
+/// which the dialog says.
 const WRITES: &str = "
     SELECT s.relid, r.oid AS root, n.nspname::text AS schema, r.relname::text AS name,
            s.n_tup_ins, s.n_tup_upd, s.n_tup_del
