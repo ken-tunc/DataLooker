@@ -61,6 +61,7 @@ async function preview(
     preview_table: page,
     commit_table_edits: 1,
     table_definition: definition,
+    list_notes: [],
     ...replies,
   });
   const onView = vi.fn();
@@ -88,9 +89,10 @@ async function preview(
   return { ipc, screen, type, saved, onView };
 }
 
-/** The connections are read from the app's own store, not the server. */
+/** The connections and notes are read from the app's own store, not the server. */
 function askedOfTheServer(ipc: Ipc): string[] {
-  return ipc.calls.map((call) => call.command).filter((command) => command !== "list_connections");
+  const local = ["list_connections", "list_notes"];
+  return ipc.calls.map((call) => call.command).filter((command) => !local.includes(command));
 }
 
 describe("TablePreviewPane", () => {

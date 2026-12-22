@@ -1,6 +1,7 @@
 import type { NamedDefinition } from "../../bindings/NamedDefinition";
 import { SqlText } from "../../components/SqlText";
 import { describeError } from "../../lib/invoke";
+import { TableNotes } from "../notes/TableNotes";
 import { useTableDefinition } from "./hooks";
 
 type Props = {
@@ -12,10 +13,21 @@ type Props = {
 };
 
 /**
- * What the table is, rather than what is in it: the statement that would make
- * it again, and the indexes and triggers that stand beside it.
+ * What the table is, rather than what is in it: what is known about it, the
+ * statement that would make it again, and the indexes and triggers that stand
+ * beside it.
  */
-export function TableStructure({ connectionId, schema, table, hidden }: Props) {
+export function TableStructure(props: Props) {
+  const { connectionId, schema, table } = props;
+  return (
+    <div className="flex h-full flex-col gap-4 overflow-y-auto">
+      <TableNotes connectionId={connectionId} schema={schema} table={table} />
+      <Definition {...props} />
+    </div>
+  );
+}
+
+function Definition({ connectionId, schema, table, hidden }: Props) {
   const definition = useTableDefinition(connectionId, schema, table, !hidden);
 
   if (definition.isPending) {
@@ -31,11 +43,11 @@ export function TableStructure({ connectionId, schema, table, hidden }: Props) {
   }
 
   return (
-    <div className="flex h-full flex-col gap-4 overflow-y-auto">
+    <>
       <SqlText>{definition.data.definition}</SqlText>
       <List title="Indexes" items={definition.data.indexes} empty="No index of its own." />
       <List title="Triggers" items={definition.data.triggers} empty="No trigger." />
-    </div>
+    </>
   );
 }
 
