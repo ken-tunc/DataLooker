@@ -144,7 +144,7 @@ impl Session {
     pub async fn keys(&self, schema: &str, table: &str) -> Result<TableKeys, AppError> {
         match self {
             Session::Postgres(session) => session.keys(schema, table).await,
-            Session::BigQuery(_) => Err(not_yet("list a table's keys")),
+            Session::BigQuery(session) => session.keys(schema, table).await,
         }
     }
 

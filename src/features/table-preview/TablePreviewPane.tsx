@@ -77,7 +77,7 @@ export function TablePreviewPane({
     setDraft(tab.filter);
   }
   const driver = useDriver(connectionId);
-  // BigQuery's keys are not read.
+  // BigQuery's keys are not followed.
   const keys = useTableKeys(
     connectionId,
     tab.schema,

@@ -108,6 +108,7 @@ mod tests {
             schema: None,
             time_partitioning: None,
             range_partitioning: None,
+            table_constraints: None,
         }
     }
 

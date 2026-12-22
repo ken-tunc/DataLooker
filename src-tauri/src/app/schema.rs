@@ -1,7 +1,20 @@
+use std::time::Duration;
+
 use crate::app::App;
 use crate::drivers::session::Whose;
 use crate::drivers::{Column, Index, SchemaDiagram, SchemaTree, TableDefinition, TableKeys};
 use crate::error::AppError;
+
+/// PostgreSQL locks a table to spell its indexes out, so they wait behind an
+/// `ALTER TABLE` that the columns and keys do not.
+const INDEXES_WAIT: Duration = Duration::from_secs(2);
+
+pub struct TableDescription {
+    pub columns: Vec<Column>,
+    pub keys: TableKeys,
+    /// `None` when they could not be read in time.
+    pub indexes: Option<Vec<Index>>,
+}
 
 impl App {
     pub async fn schema_tree(
@@ -32,15 +45,36 @@ impl App {
     pub async fn table_columns(
         &self,
         connection_id: &str,
-        whose: Whose,
         schema: &str,
         table: &str,
     ) -> Result<Vec<Column>, AppError> {
-        self.within(connection_id, whose, async {
-            self.session_for(connection_id, whose)
-                .await?
-                .columns(schema, table)
+        self.session(connection_id)
+            .await?
+            .columns(schema, table)
+            .await
+    }
+
+    /// All an agent needs to join a table to others without guessing, in one
+    /// answer: it would not know to ask for the rest.
+    pub async fn describe_table(
+        &self,
+        connection_id: &str,
+        schema: &str,
+        table: &str,
+    ) -> Result<TableDescription, AppError> {
+        self.within(connection_id, Whose::Agent, async {
+            let session = self.session_for(connection_id, Whose::Agent).await?;
+            let (columns, keys) =
+                tokio::try_join!(session.columns(schema, table), session.keys(schema, table))?;
+            let indexes = tokio::time::timeout(INDEXES_WAIT, session.indexes(schema, table))
                 .await
+                .ok()
+                .transpose()?;
+            Ok(TableDescription {
+                columns,
+                keys,
+                indexes,
+            })
         })
         .await
     }
@@ -131,7 +165,7 @@ mod tests {
         run(&app, &id, "SELECT 1 / 0").await.unwrap_err();
 
         let tree = app.schema_tree(&id, Whose::Reader).await;
-        let columns = app.table_columns(&id, Whose::Reader, "public", &name).await;
+        let columns = app.table_columns(&id, "public", &name).await;
         let shape = app.table_shape(&id, "public", &name).await;
         let definition = app.table_definition(&id, "public", &name).await;
         run(&app, &id, "ROLLBACK").await.unwrap();
@@ -185,6 +219,33 @@ mod tests {
             waited < Duration::from_secs(1),
             "the tree waited {waited:?} for the reader's query"
         );
+    }
+
+    #[tokio::test]
+    async fn a_locked_table_is_described_without_its_indexes() {
+        let Some((app, id)) = app_reaching_postgres().await else {
+            return;
+        };
+        let name = table(&app, &id).await;
+
+        run(&app, &id, "BEGIN").await.unwrap();
+        run(
+            &app,
+            &id,
+            &format!("LOCK TABLE {name} IN ACCESS EXCLUSIVE MODE"),
+        )
+        .await
+        .unwrap();
+        let locked = app.describe_table(&id, "public", &name).await;
+        run(&app, &id, "ROLLBACK").await.unwrap();
+        let free = app.describe_table(&id, "public", &name).await;
+        run(&app, &id, &format!("DROP TABLE {name}")).await.unwrap();
+
+        let locked = locked.unwrap();
+        assert_eq!(locked.columns.len(), 1);
+        assert_eq!(locked.keys.primary_key, ["id"]);
+        assert!(locked.indexes.is_none());
+        assert_eq!(free.unwrap().indexes.unwrap().len(), 1);
     }
 
     #[tokio::test]

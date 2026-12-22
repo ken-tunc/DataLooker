@@ -242,8 +242,8 @@ describe("AppShell", () => {
           table === "orders" ? rows(["id", "customer"], [7, 4242]) : rows(["id"], [4242]),
         table_keys: ({ table }) =>
           table === "orders"
-            ? { foreign_keys: [toPeople], referenced_by: [] }
-            : { foreign_keys: [], referenced_by: [toPeople] },
+            ? { primary_key: [], foreign_keys: [toPeople], referenced_by: [] }
+            : { primary_key: [], foreign_keys: [], referenced_by: [toPeople] },
       });
       await shown.screen.getByRole("button", { name: "Local", exact: true }).click();
       await expect.poll(shown.titles).toEqual(["shop.orders"]);

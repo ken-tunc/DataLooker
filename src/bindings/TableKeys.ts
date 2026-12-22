@@ -2,15 +2,19 @@
 import type { ForeignKey } from "./ForeignKey";
 
 /**
- * The foreign keys at either end of one table. One that names its own table is
- * in both.
+ * What tells one table's rows apart, and the foreign keys at either end of it.
+ * One that names its own table is in both.
  */
 export type TableKeys = { 
+/**
+ * In the key's own order, and empty for a table without one.
+ */
+primary_key: Array<string>, 
 /**
  * Those the table holds.
  */
 foreign_keys: Array<ForeignKey>, 
 /**
- * Those that name the table.
+ * Those that name the table. BigQuery does not say, and leaves it empty.
  */
 referenced_by: Array<ForeignKey>, };
