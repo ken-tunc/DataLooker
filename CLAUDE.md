@@ -231,6 +231,10 @@ a tunnel holding its port.
   and text they read there is `text-sm`. `xs` is for what sits inside a line: a tab, a
   list row, an alert, the title bar, the connection rail, the editor's status line, a
   control over a canvas.
+- A button is an icon (`components/IconButton.tsx`) where the icon is one every app uses:
+  run, add, edit, delete, copy, page. It keeps its words where no icon says the same —
+  Explain, Try, which format is copied — and where a press settles something: a dialog's
+  answers, saving or discarding edits, ending a transaction.
 
 ## Build and release
 

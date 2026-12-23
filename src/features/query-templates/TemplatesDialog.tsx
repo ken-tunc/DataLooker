@@ -1,5 +1,7 @@
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { QueryTemplate } from "../../bindings/QueryTemplate";
+import { IconButton } from "../../components/IconButton";
 import { useToast } from "../../components/useToast";
 import { describeError } from "../../lib/invoke";
 import { oneLine } from "../query-history/history";
@@ -33,13 +35,11 @@ export function TemplatesDialog({ onClose }: { onClose: () => void }) {
               Templates
             </h3>
             <span className="grow" />
-            <button
-              type="button"
-              className="btn btn-sm"
+            <IconButton
+              icon={Plus}
+              label="New template"
               onClick={() => setEditing({ template: null })}
-            >
-              New template
-            </button>
+            />
           </div>
 
           <div className="mt-3 min-h-0 overflow-y-auto">
@@ -127,17 +127,20 @@ function Row({ template, onEdit }: { template: QueryTemplate; onEdit: () => void
         </div>
       ) : (
         <div className="flex gap-1">
-          <button type="button" className="btn btn-ghost btn-xs" onClick={onEdit}>
-            Edit
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-xs text-error"
-            aria-label={`Delete ${template.name}`}
+          <IconButton
+            icon={Pencil}
+            label={`Edit ${template.name}`}
+            size="xs"
+            className="btn-ghost"
+            onClick={onEdit}
+          />
+          <IconButton
+            icon={Trash2}
+            label={`Delete ${template.name}`}
+            size="xs"
+            className="btn-ghost text-error"
             onClick={() => setConfirming(true)}
-          >
-            Delete
-          </button>
+          />
         </div>
       )}
     </li>

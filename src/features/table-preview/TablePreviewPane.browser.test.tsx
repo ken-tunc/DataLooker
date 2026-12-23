@@ -118,6 +118,31 @@ describe("TablePreviewPane", () => {
     expect(onView).toHaveBeenLastCalledWith({ sort: { column: "id", descending: false } });
   });
 
+  it("turns the page with buttons that say what they do on hover", async () => {
+    const { screen, onView } = await preview(
+      { preview_table: { ...page, result: { ...page.result, truncated: true } } },
+      { page: 1 },
+    );
+    const next = screen.getByRole("button", { name: "Next page" });
+    const previous = screen.getByRole("button", { name: "Previous page" });
+
+    await expect.element(next).toHaveAttribute("title", "Next page");
+    await next.click();
+    expect(onView).toHaveBeenLastCalledWith({ page: 2 });
+    await previous.click();
+    expect(onView).toHaveBeenLastCalledWith({ page: 0 });
+  });
+
+  it("says what a disabled button does on hover", async () => {
+    const { screen } = await preview();
+    const previous = screen.getByRole("button", { name: "Previous page" });
+    await expect.element(previous).toBeDisabled();
+
+    const box = previous.element().getBoundingClientRect();
+    const under = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    expect(under?.closest("button")?.title).toBe("Previous page");
+  });
+
   it("reads the page once, with the versions an edit needs", async () => {
     const { ipc } = await preview();
 

@@ -1,4 +1,6 @@
+import { Plus } from "lucide-react";
 import { type FormEvent, useState } from "react";
+import { IconButton } from "../../components/IconButton";
 import { useToast } from "../../components/useToast";
 import { describeError } from "../../lib/invoke";
 import { useColumnsOf } from "../schema-tree/hooks";
@@ -28,11 +30,7 @@ export function TableNotes({ connectionId, schema, table, hidden }: Props) {
         <span className="text-faint grow text-xs">
           Kept in DataLooker and given to agents, never written to the database.
         </span>
-        {!adding && (
-          <button type="button" className="btn btn-sm" onClick={() => setAdding(true)}>
-            Add note
-          </button>
-        )}
+        {!adding && <IconButton icon={Plus} label="Add note" onClick={() => setAdding(true)} />}
       </div>
       {adding && (
         <NewNote

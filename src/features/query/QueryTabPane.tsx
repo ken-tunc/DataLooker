@@ -1,7 +1,9 @@
+import { Play, Square } from "lucide-react";
 import { useMutation } from "@tanstack/react-query";
 import { lazy, Suspense, useRef, useState } from "react";
 import type { Risk } from "../../bindings/Risk";
 import { EmptyState } from "../../components/EmptyState";
+import { IconButton } from "../../components/IconButton";
 import { Keys } from "../../components/Keys";
 import { Splitter } from "../../components/Splitter";
 import { useToast } from "../../components/useToast";
@@ -152,19 +154,22 @@ export function QueryTabPane({
     <div className={`flex min-h-0 flex-1 flex-col gap-2 p-3 ${hidden ? "hidden" : ""}`}>
       <div className="flex items-center gap-2">
         {run.isPending ? (
-          <button type="button" className="btn btn-sm" onClick={cancel}>
-            Cancel
-          </button>
+          <IconButton
+            icon={Square}
+            label="Cancel"
+            // Unfilled, it reads as an empty checkbox.
+            className="[&>svg]:fill-current"
+            onClick={cancel}
+          />
         ) : (
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
+          <IconButton
+            icon={Play}
+            label="Run"
+            className="btn-primary"
             disabled={sql.trim() === "" || check.isPending}
             title="Run the selection, or the statement under the cursor"
             onClick={() => void submit("statement")}
-          >
-            Run
-          </button>
+          />
         )}
         <span className="text-faint flex items-center gap-1 text-xs">
           <Keys keys="⌘Enter" size="xs" />

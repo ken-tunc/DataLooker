@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { type KeyboardEvent, useId, useState } from "react";
 import type { QueryPlan } from "../../bindings/QueryPlan";
+import { IconButton } from "../../components/IconButton";
 import { ViewSwitch } from "../../components/ViewSwitch";
 import { stepFor } from "../../lib/keys";
 import { decimal, HEAVY, ms, percent } from "./format";
@@ -152,14 +153,7 @@ function Details({ node, onClose }: { node: PlanNode; onClose: () => void }) {
           <div className="font-medium">{node.operation}</div>
           {node.target && <div className="text-faint font-mono">{node.target}</div>}
         </div>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm btn-square"
-          aria-label="Close the details"
-          onClick={onClose}
-        >
-          <X size={14} />
-        </button>
+        <IconButton icon={X} label="Close the details" className="btn-ghost" onClick={onClose} />
       </div>
       {node.warnings.map((warning) => (
         <div key={warning.label} role="alert" className="alert alert-warning alert-soft py-1.5">
