@@ -389,6 +389,21 @@ describe("SchemaTree", () => {
     await expect.element(screen.getByText("events_*")).toBeVisible();
   });
 
+  it("hides again once new patterns are saved, after a look at what was hidden", async () => {
+    const { screen } = await schemaTree({ hidden_tables: "shop.*", set_hidden_tables: null });
+    await screen.getByRole("button", { name: "Show", exact: true }).click();
+    await expect.element(screen.getByText("shop")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Hide", exact: true })).toBeVisible();
+
+    await screen.getByRole("button", { name: "Hide tables by name" }).click();
+    await screen.getByLabelText("Patterns, one a line").fill("logs.*");
+    await screen.getByRole("button", { name: "Save" }).click();
+
+    await expect.element(screen.getByText("3 hidden tables")).toBeVisible();
+    await expect.element(screen.getByText("shop")).toBeVisible();
+    expect(screen.getByText("logs").elements()).toEqual([]);
+  });
+
   it("starts with what was hidden before", async () => {
     const { screen } = await schemaTree({ hidden_tables: "shop.*" });
 

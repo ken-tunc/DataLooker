@@ -164,10 +164,9 @@ export function SchemaTree({ connectionId, onOpenDiagram, ...openers }: Props) {
           <button
             type="button"
             className="btn btn-ghost btn-xs"
-            aria-pressed={revealed}
             onClick={() => setRevealed(!revealed)}
           >
-            Show
+            {revealed ? "Hide" : "Show"}
           </button>
         </div>
       )}
@@ -177,6 +176,8 @@ export function SchemaTree({ connectionId, onOpenDiagram, ...openers }: Props) {
           connectionId={connectionId}
           tree={tree.data}
           stored={patterns}
+          // Still revealed, the tables just named would stay in sight.
+          onSaved={() => setRevealed(false)}
           onClose={() => setChoosing(false)}
         />
       )}

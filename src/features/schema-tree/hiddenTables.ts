@@ -5,17 +5,14 @@ const YEAR = "[1-9]\\d{3}";
 const MONTH = "(?:0[1-9]|1[0-2])";
 const DAY = "(?:0[1-9]|[12]\\d|3[01])";
 
-/**
- * A run of `*` is one, since each would multiply the ways a long name can fail
- * to match. `MM` and `DD` are a date only after `YYYY`, so `COMMENTS` is not.
- */
-const TOKEN = /\*+|YYYY(?:([-_]?)MM(?:([-_]?)DD)?)?|[^]/gu;
+/** `MM` and `DD` are a date only after `YYYY`, so `COMMENTS` is not. */
+const TOKEN = /YYYY(?:([-_]?)MM(?:([-_]?)DD)?)?|[^]/gu;
 
-function compile(pattern: string): RegExp {
-  const source = pattern.replace(
+/** A pattern without its `*`s, as a regular expression that matches one fixed length. */
+function segment(text: string): string {
+  return text.replace(
     TOKEN,
     (token, beforeMonth: string | undefined, beforeDay: string | undefined) => {
-      if (token.startsWith("*")) return ".*";
       if (token === "?") return ".";
       if (token.startsWith("YYYY")) {
         const month = beforeMonth === undefined ? "" : beforeMonth + MONTH;
@@ -25,7 +22,19 @@ function compile(pattern: string): RegExp {
       return token.replace(/[\\^$.+()[\]{}|/]/, "\\$&");
     },
   );
-  return new RegExp(`^${source}$`, "isu");
+}
+
+/**
+ * Each part between two `*`s is taken where it is first found and not looked
+ * for again: a lookahead is never backtracked into. Every part has one length,
+ * so no later place could do better, and trying them all would freeze the
+ * window on a pattern with many `*`s.
+ */
+function compile(pattern: string): RegExp {
+  const [first = "", ...rest] = pattern.split(/\*+/).map(segment);
+  const last = rest.pop();
+  const middle = rest.map((part, at) => `(?=(?<p${at}>.*?${part}))\\k<p${at}>`).join("");
+  return new RegExp(`^${first}${middle}${last === undefined ? "" : `.*${last}`}$`, "isu");
 }
 
 /**
@@ -101,6 +110,14 @@ if (import.meta.vitest) {
       expect(left("tmp_*", "TMP_x", "my_tmp_x")).toEqual(["my_tmp_x"]);
       expect(left("COMMENTS", "comments", "co01ents")).toEqual(["co01ents"]);
       expect(left("log?", "log1", "log", "log12")).toEqual(["log", "log12"]);
+    });
+
+    it("finds a part that repeats, and gives up at once on a name that has none", () => {
+      expect(left("*ab*ab", "abab", "ab", "abxabxab", "ababx")).toEqual(["ab", "ababx"]);
+      expect(left("*1*2*", "x1y2z", "x2y1z")).toEqual(["x2y1z"]);
+      const started = performance.now();
+      expect(left("*?*?*?*?*?*?*?*?*_tmp", "a_".repeat(31))).toEqual(["a_".repeat(31)]);
+      expect(performance.now() - started).toBeLessThan(1_000);
     });
 
     it("takes everything else in a pattern as it is written", () => {

@@ -11,10 +11,11 @@ type Props = {
   /** With every table, hidden or not, to count what the patterns would hide. */
   tree: SchemaTree;
   stored: string;
+  onSaved: () => void;
   onClose: () => void;
 };
 
-export function HiddenTablesDialog({ connectionId, tree, stored, onClose }: Props) {
+export function HiddenTablesDialog({ connectionId, tree, stored, onSaved, onClose }: Props) {
   const save = useSetHiddenTables(connectionId);
   const dialog = useRef<HTMLDialogElement>(null);
   const fieldId = useId();
@@ -30,7 +31,12 @@ export function HiddenTablesDialog({ connectionId, tree, stored, onClose }: Prop
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    save.mutate(patterns.trim(), { onSuccess: () => dialog.current?.close() });
+    save.mutate(patterns.trim(), {
+      onSuccess: () => {
+        onSaved();
+        dialog.current?.close();
+      },
+    });
   }
 
   return (
