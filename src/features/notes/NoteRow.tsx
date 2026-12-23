@@ -1,5 +1,7 @@
+import { Pencil, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import type { TableNote } from "../../bindings/TableNote";
+import { IconButton } from "../../components/IconButton";
 import { describeError } from "../../lib/invoke";
 import { useDeleteNote, useKeepNote } from "./hooks";
 
@@ -93,22 +95,33 @@ export function NoteRow({ note, about }: { note: TableNote; about: string }) {
               Keep
             </button>
           )}
-          <button
-            type="button"
-            className="btn btn-ghost btn-xs"
+          <IconButton
+            icon={Pencil}
+            label="Edit"
+            size="xs"
+            className="btn-ghost"
             disabled={busy}
             onClick={() => turnTo({ kind: "editing", text: note.note })}
-          >
-            Edit
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-xs text-error"
-            disabled={busy}
-            onClick={() => (note.approved ? turnTo({ kind: "deleting" }) : discard())}
-          >
-            {note.approved ? "Delete" : "Dismiss"}
-          </button>
+          />
+          {note.approved ? (
+            <IconButton
+              icon={Trash2}
+              label="Delete"
+              size="xs"
+              className="btn-ghost text-error"
+              disabled={busy}
+              onClick={() => turnTo({ kind: "deleting" })}
+            />
+          ) : (
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs text-error"
+              disabled={busy}
+              onClick={discard}
+            >
+              Dismiss
+            </button>
+          )}
         </div>
       )}
       {doing.kind === "deleting" && (

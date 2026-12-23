@@ -2,6 +2,7 @@ import { ChevronRight, Eye, EyeOff, RotateCw, Workflow } from "lucide-react";
 import { useState } from "react";
 import type { HiddenColumn } from "../../bindings/HiddenColumn";
 import type { UserTypeKind } from "../../bindings/UserTypeKind";
+import { IconButton } from "../../components/IconButton";
 import { useFixedRows } from "../../lib/fixedRows";
 import { describeError } from "../../lib/invoke";
 import { useToast } from "../../components/useToast";
@@ -95,30 +96,22 @@ export function SchemaTree({ connectionId, onOpenDiagram, ...openers }: Props) {
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
         />
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm btn-square"
-          aria-label="Hide tables by name"
-          title="Hide tables by name"
+        <IconButton
+          icon={EyeOff}
+          label="Hide tables by name"
+          className="btn-ghost"
           // Without what is stored, a save would replace it unseen.
           disabled={!tree.data || patterns === undefined}
           onClick={() => setChoosing(true)}
-        >
-          <EyeOff className="size-4" />
-        </button>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm btn-square"
-          aria-label="Reload the schema"
+        />
+        <IconButton
+          icon={RotateCw}
+          label="Reload the schema"
+          className="btn-ghost"
+          busy={tree.isFetching}
           disabled={tree.isFetching}
           onClick={() => void refresh()}
-        >
-          {tree.isFetching ? (
-            <span className="loading loading-spinner loading-xs" />
-          ) : (
-            <RotateCw className="size-4" />
-          )}
-        </button>
+        />
       </div>
 
       {waiting && !tree.isError && <Skeleton />}

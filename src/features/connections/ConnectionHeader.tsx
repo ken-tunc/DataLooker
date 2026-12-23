@@ -86,6 +86,7 @@ export function ConnectionHeader({ connectionId, onRemoved }: Props) {
           data-tauri-drag-region="false"
           className="btn btn-ghost btn-xs btn-square shrink-0"
           aria-label={`${connection.label} actions`}
+          title={`${connection.label} actions`}
           popoverTarget={menuId}
           style={{ anchorName: `--${menuId}` }}
         >

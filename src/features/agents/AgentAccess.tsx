@@ -1,5 +1,6 @@
-import { Bot } from "lucide-react";
+import { Bot, Copy, Eye } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { IconButton } from "../../components/IconButton";
 import { useToast } from "../../components/useToast";
 import { describeError } from "../../lib/invoke";
 import { useConnections } from "../connections/hooks";
@@ -180,10 +181,11 @@ function HiddenColumns({ connectionId, label }: { connectionId: string; label: s
               <span className="grow truncate" title={name}>
                 {name}
               </span>
-              <button
-                type="button"
-                className="btn btn-ghost btn-xs shrink-0"
-                aria-label={`Show ${name} to agents`}
+              <IconButton
+                icon={Eye}
+                label={`Show ${name} to agents`}
+                size="xs"
+                className="btn-ghost"
                 disabled={set.isPending}
                 onClick={() =>
                   set.mutate(
@@ -191,9 +193,7 @@ function HiddenColumns({ connectionId, label }: { connectionId: string; label: s
                     { onError: (error) => show(describeError(error), "error") },
                   )
                 }
-              >
-                Show
-              </button>
+              />
             </li>
           );
         })}
@@ -275,14 +275,11 @@ function Handed({
         value={value}
         aria-label={what}
       />
-      <button
-        type="button"
-        className="btn btn-sm"
+      <IconButton
+        icon={Copy}
+        label={`Copy ${secret ? "the token" : what.toLowerCase()}`}
         onClick={() => onCopy(what, value)}
-        aria-label={`Copy ${secret ? "the token" : what.toLowerCase()}`}
-      >
-        Copy
-      </button>
+      />
     </div>
   );
 }

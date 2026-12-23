@@ -1,4 +1,5 @@
 import { Maximize, ZoomIn, ZoomOut } from "lucide-react";
+import { IconButton } from "./IconButton";
 
 type Props = {
   onZoom: (factor: number) => void;
@@ -11,30 +12,27 @@ type Props = {
 export function ZoomButtons({ onZoom, onFit, fitLabel }: Props) {
   return (
     <div className="absolute top-2 right-2 join">
-      <button
-        type="button"
-        className="btn btn-xs btn-square join-item"
-        aria-label="Zoom in"
+      <IconButton
+        icon={ZoomIn}
+        label="Zoom in"
+        size="xs"
+        className="join-item"
         onClick={() => onZoom(1.25)}
-      >
-        <ZoomIn size={14} />
-      </button>
-      <button
-        type="button"
-        className="btn btn-xs btn-square join-item"
-        aria-label="Zoom out"
+      />
+      <IconButton
+        icon={ZoomOut}
+        label="Zoom out"
+        size="xs"
+        className="join-item"
         onClick={() => onZoom(0.8)}
-      >
-        <ZoomOut size={14} />
-      </button>
-      <button
-        type="button"
-        className="btn btn-xs btn-square join-item"
-        aria-label={fitLabel}
+      />
+      <IconButton
+        icon={Maximize}
+        label={fitLabel}
+        size="xs"
+        className="join-item"
         onClick={onFit}
-      >
-        <Maximize size={14} />
-      </button>
+      />
     </div>
   );
 }

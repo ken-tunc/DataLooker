@@ -150,7 +150,7 @@ describe("query templates", () => {
 
     await userEvent.keyboard("{Meta>}j{/Meta}");
     await screen.getByRole("button", { name: "Manage templates…" }).click();
-    await screen.getByRole("button", { name: "Edit" }).first().click();
+    await screen.getByRole("button", { name: "Edit Every order" }).click();
     const form = screen.getByRole("group", { name: "Edit template" });
     await form.getByLabelText("Name").fill("Every order");
     await screen.getByRole("button", { name: "Save", exact: true }).click();
@@ -171,7 +171,7 @@ describe("query templates", () => {
 
     await userEvent.keyboard("{Meta>}j{/Meta}");
     await screen.getByRole("button", { name: "Manage templates…" }).click();
-    await screen.getByRole("button", { name: "Edit" }).first().click();
+    await screen.getByRole("button", { name: "Edit Every order" }).click();
     await expect.element(screen.getByRole("group", { name: "Edit template" })).toBeVisible();
     await userEvent.keyboard("{Escape}");
 

@@ -128,6 +128,7 @@ export function TabStrip({ state, onActivate, onClose, onOpen }: Props) {
         type="button"
         className="btn btn-ghost btn-xs btn-square ml-1 self-center"
         aria-label="New query tab"
+        title="New query tab (⌘T)"
         onClick={onOpen}
       >
         <Plus className="size-4" />

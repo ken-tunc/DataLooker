@@ -1,7 +1,8 @@
-import { History, RotateCw } from "lucide-react";
+import { ChevronLeft, ChevronRight, Funnel, History, Minus, Plus, RotateCw } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import type { QueryColumn } from "../../bindings/QueryColumn";
 import { EmptyState } from "../../components/EmptyState";
+import { IconButton } from "../../components/IconButton";
 import { SqlInput } from "../../components/SqlInput";
 import { ViewSwitch } from "../../components/ViewSwitch";
 import { describeError, IpcError } from "../../lib/invoke";
@@ -181,58 +182,46 @@ export function TablePreviewPane({
                   filterSuggestions(text, cursor, explicit, columns, driver)
                 }
               />
-              <button type="submit" className="btn btn-sm btn-soft">
-                Filter
-              </button>
+              <IconButton icon={Funnel} label="Filter" type="submit" className="btn-soft" />
             </form>
             {pageEditable && (
               <>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-soft"
+                <IconButton
+                  icon={Plus}
+                  label="New row"
+                  className="btn-soft"
                   disabled={commit.isPending}
                   onClick={addRow}
-                >
-                  New row
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-soft"
+                />
+                <IconButton
+                  icon={Minus}
+                  label="Remove row"
+                  className="btn-soft"
                   disabled={commit.isPending || !canRemove}
                   onClick={toggleRemove}
-                >
-                  Remove row
-                </button>
+                />
               </>
             )}
             {keepsPast && (
-              <button
-                type="button"
-                className={`btn btn-ghost btn-sm btn-square ${traveling ? "btn-active" : ""}`}
-                aria-label="Time travel"
+              <IconButton
+                icon={History}
+                label="Time travel"
+                className={`btn-ghost ${traveling ? "btn-active" : ""}`}
                 title="Read the table as it was"
                 aria-pressed={traveling}
                 onClick={toggleTimeTravel}
-              >
-                <History className="size-4" />
-              </button>
+              />
             )}
           </>
         )}
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm btn-square"
-          aria-label="Refresh"
-          title="Refresh"
+        <IconButton
+          icon={RotateCw}
+          label="Refresh"
+          className="btn-ghost"
+          busy={refreshing}
           disabled={refreshing}
           onClick={() => void refresh()}
-        >
-          {refreshing ? (
-            <span className="loading loading-spinner loading-xs" aria-hidden />
-          ) : (
-            <RotateCw className="size-4" />
-          )}
-        </button>
+        />
         {/* Rendered throughout: a live region that appears with its text is not announced. */}
         <span role="status" className="sr-only">
           {refreshing ? "Refreshing table…" : ""}
@@ -349,23 +338,23 @@ export function TablePreviewPane({
           </div>
 
           <div className="text-muted flex items-center gap-3 text-sm">
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={tab.page === 0 || preview.isFetching}
-              onClick={() => onView({ page: tab.page - 1 })}
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              // `truncated` means the page after this one has something in it.
-              disabled={!page?.result.truncated || preview.isFetching}
-              onClick={() => onView({ page: tab.page + 1 })}
-            >
-              Next
-            </button>
+            <div className="join">
+              <IconButton
+                icon={ChevronLeft}
+                label="Previous page"
+                className="join-item"
+                disabled={tab.page === 0 || preview.isFetching}
+                onClick={() => onView({ page: tab.page - 1 })}
+              />
+              <IconButton
+                icon={ChevronRight}
+                label="Next page"
+                className="join-item"
+                // `truncated` means the page after this one has something in it.
+                disabled={!page?.result.truncated || preview.isFetching}
+                onClick={() => onView({ page: tab.page + 1 })}
+              />
+            </div>
             <span>
               {rows === 0 ? "No rows" : `${rows} ${rows === 1 ? "row" : "rows"}`} on page{" "}
               {tab.page + 1}
