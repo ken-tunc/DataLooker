@@ -8,7 +8,15 @@ import { useToast } from "../../components/useToast";
 import { useHiddenColumns, useSetHidden } from "../agents/hooks";
 import { useDriver } from "../connections/hooks";
 import { formatBytes } from "../query-estimate/format";
-import { useColumnsOf, useIndexesOf, useRefreshSchemaTree, useSchemaTree } from "./hooks";
+import { HiddenTablesDialog } from "./HiddenTablesDialog";
+import { hideTables } from "./hiddenTables";
+import {
+  useColumnsOf,
+  useHiddenTables,
+  useIndexesOf,
+  useRefreshSchemaTree,
+  useSchemaTree,
+} from "./hooks";
 import {
   type ColumnsState,
   type IndexesState,
@@ -44,10 +52,16 @@ type Props = { connectionId: string } & Openers;
 export function SchemaTree({ connectionId, onOpenDiagram, ...openers }: Props) {
   const driver = useDriver(connectionId);
   const tree = useSchemaTree(connectionId);
+  // Taken apart: the query object is new on every render, and the layout below
+  // would be done again with it.
+  const { data: patterns, isPending: patternsPending } = useHiddenTables(connectionId);
   const refresh = useRefreshSchemaTree(connectionId);
   // State, not a ref: see ResultGrid.
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const [filter, setFilter] = useState("");
+  const [choosing, setChoosing] = useState(false);
+  // Not kept: a look at what is hidden, not a change to it.
+  const [revealed, setRevealed] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
 
   function toggle(id: string) {
@@ -65,7 +79,12 @@ export function SchemaTree({ connectionId, onOpenDiagram, ...openers }: Props) {
   const indexes = useIndexesOf(connectionId, openTables(expanded));
   const indexesOf = (schema: string, table: string): IndexesState =>
     indexes.get(tableRowId(schema, table)) ?? { status: "reading" };
-  const rows = tree.data ? treeRows(tree.data, expanded, filter, columnsOf, indexesOf) : [];
+  // Waited for, so that what is hidden does not flash by first. Patterns that
+  // could not be read hide nothing.
+  const waiting = tree.isPending || patternsPending;
+  const kept = tree.data && !waiting ? hideTables(tree.data, patterns ?? "") : null;
+  const shown = revealed ? tree.data : kept?.tree;
+  const rows = kept && shown ? treeRows(shown, expanded, filter, columnsOf, indexesOf) : [];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -76,6 +95,17 @@ export function SchemaTree({ connectionId, onOpenDiagram, ...openers }: Props) {
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
         />
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm btn-square"
+          aria-label="Hide tables by name"
+          title="Hide tables by name"
+          // Without what is stored, a save would replace it unseen.
+          disabled={!tree.data || patterns === undefined}
+          onClick={() => setChoosing(true)}
+        >
+          <EyeOff className="size-4" />
+        </button>
         <button
           type="button"
           className="btn btn-ghost btn-sm btn-square"
@@ -91,7 +121,7 @@ export function SchemaTree({ connectionId, onOpenDiagram, ...openers }: Props) {
         </button>
       </div>
 
-      {tree.isPending && <Skeleton />}
+      {waiting && !tree.isError && <Skeleton />}
 
       {tree.isError && (
         <div
@@ -105,9 +135,13 @@ export function SchemaTree({ connectionId, onOpenDiagram, ...openers }: Props) {
         </div>
       )}
 
-      {tree.data && rows.length === 0 && (
+      {kept && rows.length === 0 && (
         <p className="text-faint p-3 text-sm">
-          {filter.trim() === "" ? "This database has no schemas." : "Nothing matches the filter."}
+          {filter.trim() !== ""
+            ? "Nothing matches the filter."
+            : kept.hidden > 0
+              ? "Every table is hidden."
+              : "This database has no schemas."}
         </p>
       )}
 
@@ -121,6 +155,32 @@ export function SchemaTree({ connectionId, onOpenDiagram, ...openers }: Props) {
           {...openers}
         />
       </div>
+
+      {kept && kept.hidden > 0 && (
+        <div className="text-faint border-base-300 flex shrink-0 items-center justify-between border-t px-2 py-1 text-xs">
+          <span>
+            {kept.hidden} hidden table{kept.hidden === 1 ? "" : "s"}
+          </span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-xs"
+            onClick={() => setRevealed(!revealed)}
+          >
+            {revealed ? "Hide" : "Show"}
+          </button>
+        </div>
+      )}
+
+      {choosing && tree.data && patterns !== undefined && (
+        <HiddenTablesDialog
+          connectionId={connectionId}
+          tree={tree.data}
+          stored={patterns}
+          // Still revealed, the tables just named would stay in sight.
+          onSaved={() => setRevealed(false)}
+          onClose={() => setChoosing(false)}
+        />
+      )}
     </div>
   );
 }

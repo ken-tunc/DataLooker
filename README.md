@@ -18,7 +18,8 @@ A PostgreSQL and BigQuery client for macOS, built with Tauri 2, Rust and React 1
 - **Tables** — filter, sort and page through rows. On PostgreSQL, edit them in place and
   follow foreign keys in both directions; on BigQuery, read a table as it was earlier.
 - **Schema** — browse tables, routines, sequences and types, and draw a PostgreSQL schema
-  as a diagram to copy as Mermaid or save as SVG.
+  as a diagram to copy as Mermaid or save as SVG. Hide tables by pattern, such as
+  `*_YYYYMMDD` for those named after a day.
 - **Plans** — see a PostgreSQL plan as a tree or a graph, with slow steps and bad estimates
   pointed out. Analyzing a statement never keeps what it wrote.
 - **Safety** — a `DROP`, a `TRUNCATE`, or a PostgreSQL `UPDATE` or `DELETE` without a

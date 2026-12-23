@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tauri::State;
 
 use crate::app::App;
-use crate::commands::{ConnectionArgs, RoutineArgs, SchemaArgs, TableArgs};
+use crate::commands::{ConnectionArgs, HiddenTablesArgs, RoutineArgs, SchemaArgs, TableArgs};
 use crate::drivers::session::Whose;
 use crate::drivers::{Column, Index, SchemaDiagram, SchemaTree, TableDefinition, TableKeys};
 use crate::error::AppError;
@@ -14,6 +14,23 @@ pub async fn schema_tree(
     app: State<'_, Arc<App>>,
 ) -> Result<SchemaTree, AppError> {
     app.schema_tree(&args.connection_id, Whose::Reader).await
+}
+
+#[tauri::command]
+pub async fn hidden_tables(
+    args: ConnectionArgs,
+    app: State<'_, Arc<App>>,
+) -> Result<String, AppError> {
+    app.hidden_tables(&args.connection_id).await
+}
+
+#[tauri::command]
+pub async fn set_hidden_tables(
+    args: HiddenTablesArgs,
+    app: State<'_, Arc<App>>,
+) -> Result<(), AppError> {
+    app.set_hidden_tables(&args.connection_id, &args.patterns)
+        .await
 }
 
 #[tauri::command]

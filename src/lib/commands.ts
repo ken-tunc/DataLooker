@@ -139,6 +139,15 @@ export function schemaTree(connectionId: string) {
   return invoke("schema_tree", { connection_id: connectionId });
 }
 
+/** The patterns naming the tables the tree leaves out, one a line. */
+export function hiddenTables(connectionId: string) {
+  return invoke("hidden_tables", { connection_id: connectionId });
+}
+
+export function setHiddenTables(connectionId: string, patterns: string) {
+  return invoke("set_hidden_tables", { connection_id: connectionId, patterns });
+}
+
 /** A schema's tables and the foreign keys that join them. PostgreSQL only. */
 export function schemaDiagram(connectionId: string, schema: string) {
   return invoke("schema_diagram", { connection_id: connectionId, schema });
