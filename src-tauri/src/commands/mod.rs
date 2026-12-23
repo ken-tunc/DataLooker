@@ -145,6 +145,8 @@ commands! {
     note::keep_note(KeepNoteArgs) -> ();
     note::delete_note(NoteArgs) -> ();
     schema::schema_tree(ConnectionArgs) -> SchemaTree;
+    schema::hidden_tables(ConnectionArgs) -> String;
+    schema::set_hidden_tables(HiddenTablesArgs) -> ();
     schema::schema_diagram(SchemaArgs) -> SchemaDiagram;
     schema::table_columns(TableArgs) -> Vec<Column>;
     schema::table_indexes(TableArgs) -> Vec<Index>;
@@ -224,6 +226,14 @@ pub struct ReorderConnectionsArgs {
 pub struct SchemaArgs {
     pub connection_id: String,
     pub schema: String,
+}
+
+/// `patterns` is a pattern a line, and replaces what was there.
+#[derive(Debug, Deserialize, TS)]
+#[ts(export, export_to = "../../src/bindings/")]
+pub struct HiddenTablesArgs {
+    pub connection_id: String,
+    pub patterns: String,
 }
 
 /// A command that is about one table of a connection.

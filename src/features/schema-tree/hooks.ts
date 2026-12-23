@@ -1,5 +1,11 @@
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { schemaTree, tableColumns, tableIndexes } from "../../lib/commands";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  hiddenTables,
+  schemaTree,
+  setHiddenTables,
+  tableColumns,
+  tableIndexes,
+} from "../../lib/commands";
 import { describeError } from "../../lib/invoke";
 import type { ColumnsState, IndexesState, NamedTable } from "./rows";
 import { schemaKeys } from "./keys";
@@ -17,6 +23,23 @@ export const schemaTreeQuery = (connectionId: string) => ({
 
 export function useSchemaTree(connectionId: string) {
   return useQuery(schemaTreeQuery(connectionId));
+}
+
+export function useHiddenTables(connectionId: string) {
+  return useQuery({
+    queryKey: schemaKeys.hidden(connectionId),
+    queryFn: () => hiddenTables(connectionId),
+    // Only this window changes it, and says so below.
+    staleTime: Infinity,
+  });
+}
+
+export function useSetHiddenTables(connectionId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (patterns: string) => setHiddenTables(connectionId, patterns),
+    onSuccess: (_, patterns) => queryClient.setQueryData(schemaKeys.hidden(connectionId), patterns),
+  });
 }
 
 /** One query per table, so the cache answers wherever else it is opened. */

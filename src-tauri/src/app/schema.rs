@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use crate::app::App;
+use crate::db::connection;
 use crate::db::note::{self, TableNote};
 use crate::drivers::session::Whose;
 use crate::drivers::{Column, Index, SchemaDiagram, SchemaTree, TableDefinition, TableKeys};
@@ -34,6 +35,24 @@ impl App {
                 .await
         })
         .await
+    }
+
+    /// The patterns naming the tables the reader's tree leaves out, one a line.
+    pub async fn hidden_tables(&self, connection_id: &str) -> Result<String, AppError> {
+        connection::hidden_tables(&self.pool, connection_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(connection_id.into()))
+    }
+
+    pub async fn set_hidden_tables(
+        &self,
+        connection_id: &str,
+        patterns: &str,
+    ) -> Result<(), AppError> {
+        if connection::set_hidden_tables(&self.pool, connection_id, patterns).await? {
+            return Ok(());
+        }
+        Err(AppError::NotFound(connection_id.into()))
     }
 
     pub async fn schema_diagram(
