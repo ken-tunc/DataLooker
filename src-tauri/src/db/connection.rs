@@ -171,6 +171,29 @@ pub async fn update<'e>(
     Ok(result.rows_affected() > 0)
 }
 
+/// Apart from `update`, so that saving the connection's form leaves it alone.
+pub async fn set_hidden_tables(
+    pool: &SqlitePool,
+    id: &str,
+    patterns: &str,
+) -> Result<bool, AppError> {
+    let result = sqlx::query("UPDATE connections SET hidden_tables = ?2 WHERE id = ?1")
+        .bind(id)
+        .bind(patterns)
+        .execute(pool)
+        .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+pub async fn hidden_tables(pool: &SqlitePool, id: &str) -> Result<Option<String>, AppError> {
+    Ok(
+        sqlx::query_scalar("SELECT hidden_tables FROM connections WHERE id = ?1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
 fn encode(config: &DriverConfig) -> Result<String, AppError> {
     serde_json::to_string(config).map_err(|e| AppError::Database(e.to_string()))
 }
@@ -243,6 +266,33 @@ mod tests {
         assert_eq!(found.command, None);
         assert!(!found.command_while_selected);
         assert!(!found.created_at.is_empty());
+    }
+
+    #[tokio::test]
+    async fn hidden_tables_outlive_a_save_of_the_connection() {
+        let pool = open_in_memory().await.unwrap();
+        let config = postgres_config();
+        insert(&pool, "id-1", fields("Local", &config))
+            .await
+            .unwrap();
+        assert_eq!(
+            hidden_tables(&pool, "id-1").await.unwrap().as_deref(),
+            Some("")
+        );
+
+        assert!(set_hidden_tables(&pool, "id-1", "*_YYYYMMDD\ntmp_*")
+            .await
+            .unwrap());
+        update(&pool, "id-1", fields("Renamed", &config))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            hidden_tables(&pool, "id-1").await.unwrap().as_deref(),
+            Some("*_YYYYMMDD\ntmp_*")
+        );
+        assert!(!set_hidden_tables(&pool, "ghost", "tmp_*").await.unwrap());
+        assert_eq!(hidden_tables(&pool, "ghost").await.unwrap(), None);
     }
 
     #[tokio::test]

@@ -80,8 +80,8 @@ inside the SQLite transaction so a keychain failure rolls the row back.
 
 A connection's driver settings are one JSON `config` column, so a new driver needs no
 migration. Its shell command, and whether that runs only while the connection is
-selected, its time zone, and whether it is marked production or open to agents are columns
-of their own: they belong to the reader, not the driver.
+selected, its time zone, and whether it is marked production or open to agents, and the
+tables its tree leaves out are columns of their own: they belong to the reader, not the driver.
 
 ## Sessions
 

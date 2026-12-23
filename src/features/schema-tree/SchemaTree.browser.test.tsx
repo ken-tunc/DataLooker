@@ -365,4 +365,67 @@ describe("SchemaTree", () => {
       column: { schema: "shop", table: "orders", column: "total" },
     });
   });
+
+  it("hides tables by pattern, says how many, and shows them on request", async () => {
+    const { ipc, screen } = await schemaTree({ hidden_tables: "", set_hidden_tables: null });
+    await screen.getByText("logs").click();
+    await expect.element(screen.getByText("events_*")).toBeVisible();
+
+    await screen.getByRole("button", { name: "Hide tables by name" }).click();
+    await screen.getByRole("button", { name: "Add date suffix" }).click();
+    await expect.element(screen.getByText("Hides 3 of 6 tables")).toBeVisible();
+    await screen.getByRole("button", { name: "Save" }).click();
+
+    await expect.element(screen.getByText("3 hidden tables")).toBeVisible();
+    expect(ipc.sent("set_hidden_tables")).toEqual({
+      connection_id: "c1",
+      patterns: "*_YYYYMMDD",
+    });
+    expect(screen.getByText("events_*").elements()).toEqual([]);
+    expect(screen.getByText("logs").elements()).toEqual([]);
+    await expect.element(screen.getByText("shop")).toBeVisible();
+
+    await screen.getByRole("button", { name: "Show", exact: true }).click();
+    await expect.element(screen.getByText("events_*")).toBeVisible();
+  });
+
+  it("hides again once new patterns are saved, after a look at what was hidden", async () => {
+    const { screen } = await schemaTree({ hidden_tables: "shop.*", set_hidden_tables: null });
+    await screen.getByRole("button", { name: "Show", exact: true }).click();
+    await expect.element(screen.getByText("shop")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Hide", exact: true })).toBeVisible();
+
+    await screen.getByRole("button", { name: "Hide tables by name" }).click();
+    await screen.getByLabelText("Patterns, one a line").fill("logs.*");
+    await screen.getByRole("button", { name: "Save" }).click();
+
+    await expect.element(screen.getByText("3 hidden tables")).toBeVisible();
+    await expect.element(screen.getByText("shop")).toBeVisible();
+    expect(screen.getByText("logs").elements()).toEqual([]);
+  });
+
+  it("starts with what was hidden before", async () => {
+    const { screen } = await schemaTree({ hidden_tables: "shop.*" });
+
+    await expect.element(screen.getByText("2 hidden tables")).toBeVisible();
+    expect(screen.getByText("shop").elements()).toEqual([]);
+
+    await screen.getByRole("button", { name: "Hide tables by name" }).click();
+    await expect.element(screen.getByLabelText("Patterns, one a line")).toHaveValue("shop.*");
+  });
+
+  it("keeps the dialog open on a save that failed", async () => {
+    const { screen } = await schemaTree({
+      hidden_tables: "",
+      set_hidden_tables: () => {
+        throw { kind: "Database", message: "the disk is full" };
+      },
+    });
+    await screen.getByRole("button", { name: "Hide tables by name" }).click();
+    await screen.getByLabelText("Patterns, one a line").fill("logs.*");
+    await screen.getByRole("button", { name: "Save" }).click();
+
+    await expect.element(screen.getByText("the disk is full")).toBeVisible();
+    expect(screen.getByText("3 hidden tables").elements()).toEqual([]);
+  });
 });
