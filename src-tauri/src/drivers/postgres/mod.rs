@@ -45,10 +45,14 @@ const STATE_TIMEOUT: Duration = Duration::from_secs(10);
 /// The SQLSTATE of a statement that `lock_timeout` ended.
 const LOCK_NOT_AVAILABLE: &str = "55P03";
 
+/// Says whether what answers at a session's address may be used.
+pub type Gate = Box<dyn Fn() -> Result<(), AppError> + Send + Sync>;
+
 /// One PostgreSQL session, reused so that `BEGIN`, `SET` and temporary tables
 /// outlive the statement that made them. Queries on it run one at a time.
 pub struct PostgresSession {
     options: PgConnectOptions,
+    gate: Option<Gate>,
     conn: Mutex<Option<PgConnection>>,
     /// Catalog reads need none of the reader's `BEGIN` or `SET`, and on the
     /// reader's connection they would wait behind their longest query and fail
@@ -67,9 +71,20 @@ impl PostgresSession {
                 .database(database)
                 .username(username)
                 .password(password),
+            gate: None,
             conn: Mutex::new(None),
             catalog: Mutex::new(None),
             transaction: std::sync::Mutex::default(),
+        }
+    }
+
+    /// Asks `gate` around every connection this session opens. A session opens
+    /// one long after it was handed out, when what stands at its address may
+    /// have changed.
+    pub fn gated(self, gate: Gate) -> Self {
+        Self {
+            gate: Some(gate),
+            ..self
         }
     }
 
@@ -88,7 +103,7 @@ impl PostgresSession {
     /// unreachable server look fine.
     pub async fn test(&self) -> Result<(), AppError> {
         let attempt = async {
-            let mut conn = connect(&self.options).await?;
+            let mut conn = self.connect().await?;
             let result = conn.execute("SELECT 1").await;
             let _ = conn.close().await;
             result?;
@@ -374,7 +389,7 @@ impl PostgresSession {
 
         let mut conn = match held.take() {
             Some(conn) => conn,
-            None => connect(&self.options).await?,
+            None => self.connect().await?,
         };
         let outcome = tokio::select! {
             biased;
@@ -420,13 +435,20 @@ impl PostgresSession {
             Some(result) => result.map_err(AppError::from),
         }
     }
-}
 
-async fn connect(options: &PgConnectOptions) -> Result<PgConnection, AppError> {
-    tokio::time::timeout(CONNECT_TIMEOUT, options.connect())
-        .await
-        .map_err(|_| AppError::Timeout)?
-        .map_err(AppError::from)
+    /// The gate is asked before, so the password goes to nobody it need not,
+    /// and again once connected, since only then is it settled who answered.
+    /// Its answer comes before a failure to connect, which another database's
+    /// refusal of the password would be.
+    async fn connect(&self) -> Result<PgConnection, AppError> {
+        let ask = || self.gate.as_ref().map_or(Ok(()), |gate| gate());
+        ask()?;
+        let connected = tokio::time::timeout(CONNECT_TIMEOUT, self.options.connect()).await;
+        ask()?;
+        connected
+            .map_err(|_| AppError::Timeout)?
+            .map_err(AppError::from)
+    }
 }
 
 pub fn select_all(schema: &str, table: &str) -> String {

@@ -5,9 +5,18 @@
 mod session;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub use session::{login_shell, GroupKill, ShellExit, ShellRun, ShellStart};
+
+/// How long after a command ended what it left may still be coming up: one that
+/// backgrounds a tunnel, or `docker compose up -d`, ends before the port answers.
+#[cfg(not(test))]
+const STILL_COMING_UP: Duration = Duration::from_secs(30);
+#[cfg(test)]
+const STILL_COMING_UP: Duration = Duration::from_secs(2);
 
 /// What is running, by connection; a connection runs one command.
 #[derive(Default)]
@@ -15,7 +24,29 @@ pub struct ShellRegistry {
     running: Mutex<HashMap<String, Arc<ShellRun>>>,
     /// The command that last ended well, by the port it was to forward: one
     /// like `ssh -f` leaves its tunnel there with no run to show for it.
-    left: Mutex<HashMap<u16, String>>,
+    left: Mutex<HashMap<u16, Arc<Left>>>,
+}
+
+/// What a command that ended well may have left running.
+pub struct Left {
+    pub command: String,
+    /// The run's own, since the reader can ask for it until it is taken out.
+    for_agent: Arc<AtomicBool>,
+    since: Instant,
+}
+
+impl Left {
+    fn new(command: String, for_agent: Arc<AtomicBool>) -> Self {
+        Self {
+            command,
+            for_agent,
+            since: Instant::now(),
+        }
+    }
+
+    pub fn is_for_agent(&self) -> bool {
+        self.for_agent.load(Ordering::Relaxed)
+    }
 }
 
 impl ShellRegistry {
@@ -64,25 +95,39 @@ impl ShellRegistry {
             .collect()
     }
 
+    /// Whether an agent's command is up, or left something.
     pub fn any_for_agent(&self) -> bool {
+        // In this order, since a run that ends is put in `left` before it is
+        // taken out of `running`.
         self.running
             .lock()
             .unwrap()
             .values()
             .any(|run| run.is_for_agent())
+            || self
+                .left
+                .lock()
+                .unwrap()
+                .values()
+                .any(|left| left.is_for_agent())
     }
 
-    pub fn leave(&self, port: u16, command: &str) {
-        self.left.lock().unwrap().insert(port, command.to_string());
+    pub fn leave(&self, port: u16, left: Left) {
+        self.left.lock().unwrap().insert(port, Arc::new(left));
     }
 
-    pub fn left_on(&self, port: u16) -> Option<String> {
+    pub fn left_on(&self, port: u16) -> Option<Arc<Left>> {
         self.left.lock().unwrap().get(&port).cloned()
     }
 
-    /// For a port found with nothing on it.
-    pub fn forget_left(&self, port: u16) {
-        self.left.lock().unwrap().remove(&port);
+    /// For a port found with nothing on it since `seen` was read. What another
+    /// command has left there meanwhile stays, and so does what may yet come up.
+    pub fn forget_left(&self, port: u16, seen: &Arc<Left>) {
+        let mut left = self.left.lock().unwrap();
+        let same = left.get(&port).is_some_and(|left| Arc::ptr_eq(left, seen));
+        if same && seen.since.elapsed() >= STILL_COMING_UP {
+            left.remove(&port);
+        }
     }
 
     pub fn running(&self) -> Vec<String> {
@@ -136,6 +181,28 @@ mod tests {
 
         assert_eq!(registry.take_all().len(), 2);
         assert!(registry.running().is_empty());
+    }
+
+    #[test]
+    fn what_was_left_since_a_port_was_knocked_on_is_not_forgotten() {
+        let registry = ShellRegistry::default();
+        let left = || Left {
+            since: Instant::now()
+                .checked_sub(STILL_COMING_UP)
+                .expect("a clock that has run for longer"),
+            ..Left::new("ssh -f".into(), Arc::new(AtomicBool::new(true)))
+        };
+        registry.leave(5432, left());
+        let seen = registry.left_on(5432).unwrap();
+
+        registry.leave(5432, left());
+        registry.forget_left(5432, &seen);
+        let since = registry.left_on(5432).unwrap();
+        assert!(registry.any_for_agent());
+
+        registry.forget_left(5432, &since);
+        assert!(registry.left_on(5432).is_none());
+        assert!(!registry.any_for_agent());
     }
 
     #[test]

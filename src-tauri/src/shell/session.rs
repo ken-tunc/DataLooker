@@ -9,7 +9,7 @@ use tokio::sync::{broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 
-use super::ShellRegistry;
+use super::{Left, ShellRegistry};
 use crate::error::AppError;
 use crate::last_lines::LastLines;
 
@@ -50,7 +50,7 @@ pub struct ShellRun {
     /// The port on this machine it is expected to forward, if any.
     pub local_port: Option<u16>,
     /// Started for an agent, and not since asked for by the reader.
-    for_agent: AtomicBool,
+    for_agent: Arc<AtomicBool>,
     /// The group the shell leads; its id is the shell's pid.
     group: Option<i32>,
     child: Mutex<Option<Child>>,
@@ -90,7 +90,7 @@ impl ShellRun {
             id: uuid::Uuid::new_v4().to_string(),
             command: command.to_string(),
             local_port,
-            for_agent: AtomicBool::new(for_agent),
+            for_agent: Arc::new(AtomicBool::new(for_agent)),
             group: child.id().map(|pid| pid as i32),
             child: Mutex::new(Some(child)),
             output: LastLines::new(KEPT_LINES),
@@ -138,6 +138,7 @@ impl ShellRun {
         let connection_id = self.connection_id.clone();
         let run_id = self.id.clone();
         let left = self.local_port.map(|port| (port, self.command.clone()));
+        let for_agent = self.for_agent.clone();
         let output = self.output.clone();
         let reaped = self.reaped.clone();
         let failed = self.failed.clone();
@@ -147,7 +148,7 @@ impl ShellRun {
         let mut group = GroupKill(self.group);
 
         tokio::spawn(async move {
-            let (code, stopped) = tokio::select! {
+            let (ended, stopped) = tokio::select! {
                 // Quitting kills the group and drops the run at once, so both
                 // arms can be ready; `stopped` must not be decided at random.
                 biased;
@@ -155,11 +156,18 @@ impl ShellRun {
                 // the only other handle.
                 _ = stop_rx => {
                     group.now();
-                    let _ = child.wait().await;
-                    (None, true)
+                    (child.wait().await, true)
                 }
-                status = child.wait() => (status.ok().and_then(|status| status.code()), false),
+                status = child.wait() => (status, false),
             };
+            let ended = ended.ok().and_then(|status| status.code());
+            // Before `reaped`, on which a stop takes the run out: with neither
+            // to show, a tunnel still up would be nobody's. One that ended well
+            // just as it was stopped may have left something too.
+            if let (Some(0), Some((port, command))) = (ended, left) {
+                registry.leave(port, Left::new(command, for_agent));
+            }
+            let code = if stopped { None } else { ended };
             if code != Some(0) {
                 failed.cancel();
             }
@@ -184,9 +192,6 @@ impl ShellRun {
                 give_up.1.abort();
             }
 
-            if let (Some(0), Some((port, command))) = (code, left) {
-                registry.leave(port, &command);
-            }
             // Before announcing, so a listener that asks what is running agrees.
             registry.remove_run(&connection_id, &run_id);
             let _ = exits.send(ShellExit {
@@ -222,7 +227,7 @@ impl ShellRun {
             id: uuid::Uuid::new_v4().to_string(),
             command: String::new(),
             local_port: None,
-            for_agent: AtomicBool::new(false),
+            for_agent: Arc::new(AtomicBool::new(false)),
             group: None,
             child: Mutex::new(None),
             output: LastLines::new(KEPT_LINES),
