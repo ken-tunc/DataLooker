@@ -177,11 +177,11 @@ export function useTabs() {
         if (wanted) add(shown.connection_id, (state) => openShownTab(state, id, shown));
       });
     },
-    openTable: (connectionId: string, schema: string, table: string, view?: Partial<TableView>) =>
-      write(
-        connectionId,
-        openTableTab(byConnection[connectionId], crypto.randomUUID(), schema, table, view),
-      ),
+    openTable: (connectionId: string, schema: string, table: string, view?: Partial<TableView>) => {
+      // A followed key asks for its filter first, and the tabs may change meanwhile.
+      const id = crypto.randomUUID();
+      add(connectionId, (state) => openTableTab(state, id, schema, table, view));
+    },
     openRoutine: (connectionId: string, schema: string, name: string, args: string) =>
       write(
         connectionId,

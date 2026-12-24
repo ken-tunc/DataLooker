@@ -7,9 +7,6 @@ import { formatCell } from "./cell";
  */
 export type Block = { columns: QueryColumn[]; rows: unknown[][]; typed?: boolean[][] };
 
-/** The table rows are copied out of, for a statement that puts them back. */
-export type InsertTarget = { schema: string; table: string };
-
 /**
  * The shape a spreadsheet reads when it is pasted. A field is quoted only if
  * it holds a tab or a line break, or starts with a quote: a quote further in
@@ -63,59 +60,6 @@ export function toJson({ columns, rows }: Block): string {
   }
   const objects = rows.map((row) => Object.fromEntries(keys.map((key, i) => [key, row[i]])));
   return JSON.stringify(objects, null, 2);
-}
-
-/**
- * One PostgreSQL `INSERT` for all the rows. A value is written as the text
- * PostgreSQL reads for its type, left for the column to cast, which is how a
- * grid save sends one too; a column not copied takes its default.
- */
-export function toInsert(target: InsertTarget, { columns, rows, typed }: Block): string {
-  const names = columns.map((column) => identifier(column.name)).join(", ");
-  const values = rows.map((row, r) => {
-    const cells = row.map((cell, i) =>
-      // Typed text is already what the column reads, as a save sends it.
-      typed?.[r]?.[i] && typeof cell === "string"
-        ? quoted(cell)
-        : literal(cell, columns[i]?.type_name ?? ""),
-    );
-    return `  (${cells.join(", ")})`;
-  });
-  return `INSERT INTO ${identifier(target.schema)}.${identifier(target.table)} (${names}) VALUES\n${values.join(",\n")};`;
-}
-
-export function identifier(name: string): string {
-  return `"${name.replaceAll('"', '""')}"`;
-}
-
-function quoted(text: string): string {
-  return `'${text.replaceAll("'", "''")}'`;
-}
-
-/** `cell` as PostgreSQL reads it where a value of its type is expected. */
-export function literal(cell: unknown, typeName: string): string {
-  if (cell === null) return "NULL";
-  // sqlx names an array `INT4[]`; a column read as text is named `int4[]`.
-  const array = typeName.endsWith("[]");
-  const json = /^jsonb?(\[\])?$/i.test(typeName);
-  if (array && Array.isArray(cell)) return quoted(arrayLiteral(cell, json));
-  // A document may be a bare string, which only its JSON form tells from text.
-  // An array that came as a string is already PostgreSQL's literal.
-  if (json && !array) return quoted(JSON.stringify(cell));
-  if (typeof cell === "number") return String(cell);
-  if (typeof cell === "boolean") return cell ? "TRUE" : "FALSE";
-  return quoted(formatCell(cell));
-}
-
-/** Every element quoted, which PostgreSQL reads for any element type. */
-function arrayLiteral(items: unknown[], json: boolean): string {
-  const element = (item: unknown): string => {
-    if (item === null) return "NULL";
-    if (!json && Array.isArray(item)) return arrayLiteral(item, json);
-    const text = json ? JSON.stringify(item) : formatCell(item);
-    return `"${text.replaceAll(/["\\]/g, "\\$&")}"`;
-  };
-  return `{${items.map(element).join(",")}}`;
 }
 
 if (import.meta.vitest) {
@@ -182,74 +126,6 @@ if (import.meta.vitest) {
     });
   });
 
-  describe("toInsert", () => {
-    const target = { schema: "public", table: 'odd"name' };
-
-    it("writes one statement with a row per line", () => {
-      const block = {
-        columns: [column("id", "INT4"), column("name"), column("ok", "BOOL")],
-        rows: [
-          [1, "O'Brien", true],
-          [2, null, false],
-        ],
-      };
-      expect(toInsert(target, block)).toBe(
-        `INSERT INTO "public"."odd""name" ("id", "name", "ok") VALUES\n` +
-          `  (1, 'O''Brien', TRUE),\n` +
-          `  (2, NULL, FALSE);`,
-      );
-    });
-
-    it("writes a document as JSON, even one that is a bare string", () => {
-      const block = { columns: [column("doc", "JSONB")], rows: [[{ a: "it's" }], ["text"], [3]] };
-      expect(toInsert(target, block)).toContain(`  ('{"a":"it''s"}'),\n  ('"text"'),\n  ('3');`);
-    });
-
-    it("writes an array as PostgreSQL's array literal", () => {
-      const block = {
-        columns: [column("tags", "TEXT[]"), column("docs", "JSONB[]"), column("grid", "INT4[]")],
-        rows: [
-          [
-            ['a "b"', null, "c\\d"],
-            [{ k: 1 }, "s"],
-            [
-              [1, 2],
-              [3, 4],
-            ],
-          ],
-        ],
-      };
-      expect(toInsert(target, block)).toContain(
-        `  ('{"a \\"b\\"",NULL,"c\\\\d"}', '{"{\\"k\\":1}","\\"s\\""}', '{{"1","2"},{"3","4"}}');`,
-      );
-    });
-
-    it("writes an array the server wrote out as it came", () => {
-      const block = {
-        columns: [column("docs", "JSONB[]"), column("tags", "text[]")],
-        rows: [['[0:0]={"\\"s\\""}', "[0:1]={a,b}"]],
-      };
-      expect(toInsert(target, block)).toContain(`  ('[0:0]={"\\"s\\""}', '[0:1]={a,b}');`);
-    });
-
-    it("writes a document the reader typed as they typed it", () => {
-      const block = {
-        columns: [column("doc", "JSONB"), column("n", "INT4")],
-        rows: [['{"a":1}', "7"]],
-        typed: [[true, true]],
-      };
-      expect(toInsert(target, block)).toContain(`  ('{"a":1}', '7');`);
-    });
-
-    it("quotes a value read as text, whatever its type", () => {
-      const block = {
-        columns: [column("n", "INT8"), column("place", "address")],
-        rows: [["9007199254740993", "(Tokyo,100)"]],
-      };
-      expect(toInsert(target, block)).toContain(`  ('9007199254740993', '(Tokyo,100)');`);
-    });
-  });
-
   describe("toCsv and toTsv, for any cells", () => {
     /** As RFC 4180 has a reader take a file apart. */
     function parse(text: string, separator: string): string[][] {
@@ -304,15 +180,6 @@ if (import.meta.vitest) {
           expect(new Set(Object.values(object))).toEqual(new Set(row));
         }),
       );
-    });
-  });
-
-  describe("literal", () => {
-    it("writes a JSON column's text as a document, and a type named like one as text", () => {
-      expect(literal("a", "json")).toBe(`'"a"'`);
-      expect(literal("a", "JSONB")).toBe(`'"a"'`);
-      expect(literal("a", "my_json")).toBe("'a'");
-      expect(literal("a", "jsonb_view")).toBe("'a'");
     });
   });
 }

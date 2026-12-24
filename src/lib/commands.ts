@@ -1,4 +1,6 @@
 import type { AddNoteInput } from "../bindings/AddNoteInput";
+import type { InsertInput } from "../bindings/InsertInput";
+import type { KeyCondition } from "../bindings/KeyCondition";
 import type { PreviewRequest } from "../bindings/PreviewRequest";
 import type { FillTemplateArgs } from "../bindings/FillTemplateArgs";
 import type { SaveConnectionInput } from "../bindings/SaveConnectionInput";
@@ -76,6 +78,16 @@ export function checkSyntax(sql: string) {
 /** PostgreSQL's statements in `sql`; needs no connection either. */
 export function splitStatements(sql: string) {
   return invoke("split_statements", { sql });
+}
+
+/** One PostgreSQL `INSERT` that puts the rows back; needs no connection either. */
+export function insertStatement(input: InsertInput) {
+  return invoke("insert_statement", input);
+}
+
+/** PostgreSQL's `WHERE` expression for the rows a foreign key leads to. */
+export function keyFilter(conditions: KeyCondition[]) {
+  return invoke("key_filter", { conditions });
 }
 
 /** What to ask the reader about before `sql` runs; empty when nothing is. */

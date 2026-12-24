@@ -303,7 +303,8 @@ fn array_literal(
     Ok(())
 }
 
-fn quote_element(element: &str, out: &mut String) {
+/// As PostgreSQL writes one, quoted only where it would be misread.
+pub fn quote_element(element: &str, out: &mut String) {
     let quoted = element.is_empty()
         || element.eq_ignore_ascii_case("NULL")
         || element.chars().any(|c| {

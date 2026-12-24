@@ -238,7 +238,7 @@ describe("AppShell", () => {
       versions: ["900"],
     });
 
-    async function orders() {
+    async function orders(replies: Parameters<typeof stubIpc>[0] = {}) {
       const shown = await shell({
         saved_tabs: { tabs: [{ kind: "table", schema: "shop", table: "orders" }], active: 0 },
         preview_table: ({ table }) =>
@@ -247,6 +247,9 @@ describe("AppShell", () => {
           table === "orders"
             ? { primary_key: [], foreign_keys: [toPeople], referenced_by: [] }
             : { primary_key: [], foreign_keys: [], referenced_by: [toPeople] },
+        key_filter: ({ conditions }) =>
+          conditions.map(({ column: name, value }) => `"${name}" = ${String(value)}`).join(" AND "),
+        ...replies,
       });
       await shown.screen.getByRole("button", { name: "Local", exact: true }).click();
       await expect.poll(shown.titles).toEqual(["shop.orders"]);
@@ -279,6 +282,25 @@ describe("AppShell", () => {
       await expect
         .poll(() => ipc.sent("preview_table"))
         .toMatchObject({ table: "orders", filter: '"customer" = 4242' });
+    });
+
+    it("keeps a tab opened while the filter is being written", async () => {
+      let answer = (_filter: string) => {};
+      const { ipc, screen, titles, selected } = await orders({
+        key_filter: () => new Promise((resolve) => (answer = resolve)),
+      });
+      await screen
+        .getByRole("gridcell", { name: "4242", exact: true })
+        .click({ modifiers: ["Meta"] });
+      await expect.poll(() => ipc.sent("key_filter")).toBeDefined();
+
+      await screen.getByRole("button", { name: "New query tab" }).click();
+      await expect.poll(() => titles().length).toBe(2);
+      const before = titles();
+      answer('"id" = 4242');
+
+      await expect.poll(selected).toBe("shop.people");
+      expect(titles()).toEqual([...before, "shop.people"]);
     });
 
     it("is followed from the keyboard, and only from a column that has one", async () => {

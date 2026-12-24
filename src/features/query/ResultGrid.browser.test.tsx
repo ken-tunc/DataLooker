@@ -352,20 +352,28 @@ describe("ResultGrid", () => {
         .toBeVisible();
     });
 
+    const connection = (config: ConnectionRecord["config"]): ConnectionRecord => ({
+      id: "c1",
+      label: "Local",
+      config,
+      command: null,
+      command_while_selected: false,
+      time_zone: null,
+      production: false,
+      open_to_agents: false,
+      agent_scan_limit: null,
+      created_at: "2026-09-20T00:00:00Z",
+    });
+    const postgres = {
+      kind: "postgres",
+      host: "localhost",
+      port: 5432,
+      database: "shop",
+      username: "admin",
+    } as const;
+
     it("is copied as an INSERT only when the rows are a PostgreSQL table's", async () => {
       const table = { schema: "public", table: "people" };
-      const connection = (config: ConnectionRecord["config"]): ConnectionRecord => ({
-        id: "c1",
-        label: "Local",
-        config,
-        command: null,
-        command_while_selected: false,
-        time_zone: null,
-        production: false,
-        open_to_agents: false,
-        agent_scan_limit: null,
-        created_at: "2026-09-20T00:00:00Z",
-      });
 
       stubIpc({
         list_connections: [
@@ -384,27 +392,41 @@ describe("ResultGrid", () => {
       await userEvent.keyboard("{Escape}");
       await bare.unmount();
 
-      stubIpc({
-        list_connections: [
-          connection({
-            kind: "postgres",
-            host: "localhost",
-            port: 5432,
-            database: "shop",
-            username: "admin",
-          }),
-        ],
+      const ipc = stubIpc({
+        list_connections: [connection(postgres)],
+        insert_statement: "INSERT …;",
       });
       const screen = await peopleGrid({ table });
       await screen.getByText("2", { exact: true }).click();
       await screen.getByText("it's").click({ modifiers: ["Shift"] });
       await screen.getByText("Grace").click({ button: "right" });
-      const text = await copied(() =>
-        screen.getByRole("menuitem", { name: "Copy as INSERT" }).click(),
-      );
-      expect(text).toBe(
-        `INSERT INTO "public"."people" ("id", "name", "note") VALUES\n  (2, 'Grace', 'it''s');`,
-      );
+      const written = vi.spyOn(navigator.clipboard, "write").mockResolvedValue();
+      try {
+        await screen.getByRole("menuitem", { name: "Copy as INSERT" }).click();
+        const blob = await written.mock.calls[0]?.[0][0]?.getType("text/plain");
+        expect(await blob?.text()).toBe("INSERT …;");
+      } finally {
+        written.mockRestore();
+      }
+      expect(ipc.sent("insert_statement")).toEqual({
+        ...table,
+        columns: people.columns,
+        rows: [[2, "Grace", "it's"]],
+        typed: [[false, false, false]],
+      });
+    });
+
+    it("says why an INSERT was not copied", async () => {
+      stubIpc({
+        list_connections: [connection(postgres)],
+        insert_statement: () => {
+          throw { kind: "Validation", message: "no such rows" };
+        },
+      });
+      const screen = await peopleGrid({ table: { schema: "public", table: "people" } });
+      await screen.getByText("Ada").click({ button: "right" });
+      await screen.getByRole("menuitem", { name: "Copy as INSERT" }).click();
+      await expect.element(screen.getByText("Not copied: no such rows")).toBeVisible();
     });
 
     it("says so when the clipboard refuses the copy", async () => {

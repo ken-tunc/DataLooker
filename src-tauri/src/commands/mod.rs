@@ -31,6 +31,7 @@ use crate::app::edit::TableEdits;
 use crate::app::handoffs::Handoff;
 use crate::app::notes::AddNoteInput;
 use crate::app::preview::{PreviewCost, PreviewRequest};
+use crate::app::row_sql::{InsertInput, KeyCondition};
 use crate::app::sharing::{SharedCells, SharedSummary, ShownRows};
 use crate::app::statements::StatementSpan;
 use crate::app::syntax::SyntaxError;
@@ -132,6 +133,8 @@ commands! {
     query::estimate_query(EstimateQueryArgs) -> Estimate;
     query::check_syntax(CheckSyntaxArgs) -> Vec<SyntaxError>;
     query::split_statements(SplitStatementsArgs) -> Vec<StatementSpan>;
+    query::insert_statement(InsertInput) -> String;
+    query::key_filter(KeyFilterArgs) -> String;
     query::statement_risks(StatementRisksArgs) -> Vec<Risk>;
     query::query_history(ConnectionArgs) -> Vec<HistoryEntry>;
     tabs::saved_tabs(ConnectionArgs) -> SavedTabs;
@@ -175,6 +178,12 @@ commands! {
     agents::shared_cells() -> Option<SharedSummary>;
     agents::stop_sharing() -> ();
     [window] files::save_text_file(SaveTextFileArgs) -> Option<String>;
+}
+
+#[derive(Debug, Deserialize, TS)]
+#[ts(export, export_to = "../../src/bindings/")]
+pub struct KeyFilterArgs {
+    pub conditions: Vec<KeyCondition>,
 }
 
 /// A command that is about one connection and nothing more.

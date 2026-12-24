@@ -1,17 +1,17 @@
 import type { ForeignKey } from "../../bindings/ForeignKey";
+import type { KeyCondition } from "../../bindings/KeyCondition";
 import type { QueryColumn } from "../../bindings/QueryColumn";
 import type { TableKeys } from "../../bindings/TableKeys";
-import { identifier, literal } from "../query/export";
 import type { GridRelations, Related } from "../query/relations";
 
 /**
  * Where the foreign keys at either end of a table lead from its rows, each
- * opened as a table and the filter that picks the rows.
+ * opened as a table and what its rows are picked by.
  */
 export function gridRelations(
   keys: TableKeys,
   columns: readonly QueryColumn[],
-  open: (schema: string, table: string, filter: string) => void,
+  open: (schema: string, table: string, conditions: KeyCondition[]) => void,
 ): GridRelations {
   /** `mine` are the columns read off the row, and `theirs` the ones filtered by. */
   function lead(
@@ -22,14 +22,14 @@ export function gridRelations(
     table: string,
     temporal: boolean,
   ): Lead[] {
-    const filter = matching(row, columns, mine, theirs, temporal);
-    if (filter === null) return [];
+    const conditions = matching(row, columns, mine, theirs, temporal);
+    if (conditions === null) return [];
     return [
       {
         label: `${schema}.${table} by ${theirs.join(", ")}`,
         from: mine.join(", "),
-        filter,
-        open: () => open(schema, table, filter),
+        conditions,
+        open: () => open(schema, table, conditions),
       },
     ];
   }
@@ -69,7 +69,7 @@ export function gridRelations(
   };
 }
 
-type Lead = Related & { from: string; filter: string };
+type Lead = Related & { from: string; conditions: KeyCondition[] };
 
 /**
  * One constraint can repeat another, and would lead to the same rows. Two that
@@ -78,7 +78,7 @@ type Lead = Related & { from: string; filter: string };
  */
 function distinct(leads: Lead[]): Related[] {
   const kept = [
-    ...new Map(leads.map((lead) => [JSON.stringify([lead.label, lead.filter]), lead])).values(),
+    ...new Map(leads.map((lead) => [JSON.stringify([lead.label, lead.conditions]), lead])).values(),
   ];
   return kept.map(({ label, from, open }) => ({
     label:
@@ -88,7 +88,7 @@ function distinct(leads: Lead[]): Related[] {
 }
 
 /**
- * A WHERE expression for the rows whose `theirs` hold what the row's `mine`
+ * What picks the rows whose `theirs` hold what the row's `mine`
  * do. Null when one of them is NULL or not there: such a row names nothing,
  * and nothing can name it. The last column of a temporal key is a range, which
  * leads to every row whose own range shares some of it.
@@ -99,46 +99,21 @@ function matching(
   mine: string[],
   theirs: string[],
   temporal: boolean,
-): string | null {
-  const conditions: string[] = [];
+): KeyCondition[] | null {
+  const conditions: KeyCondition[] = [];
   for (const [index, name] of mine.entries()) {
     const at = columns.findIndex((column) => column.name === name);
     const value = row[at];
     const other = theirs[index];
     if (value === null || value === undefined || other === undefined) return null;
-    const operator = temporal && index === mine.length - 1 ? "&&" : "=";
-    conditions.push(
-      `${identifier(other)} ${operator} ${comparable(value, columns[at]?.type_name ?? "")}`,
-    );
+    conditions.push({
+      column: other,
+      value,
+      type_name: columns[at]?.type_name ?? "",
+      overlaps: temporal && index === mine.length - 1,
+    });
   }
-  return conditions.join(" AND ");
-}
-
-/**
- * The types whose values another type at the other end may misread or refuse,
- * by the names sqlx and `format_type` give them, which PostgreSQL reads as well.
- */
-const PAIRED = /^(float4|float8|numeric|date|time|timestamp|timestamptz|inet|cidr)$/i;
-
-/**
- * A quoted value is read as whatever type the column it is compared with is,
- * and the two ends of a key may differ: a `date` would drop the time of the
- * `timestamp` it references, and an `integer` fail on a fraction. So it is cast
- * to the type it came from. A whole number needs neither, and is written bare
- * so that an index on the column still serves. The padding of a `char(n)` means
- * nothing to another, but a `varchar` at the other end would be compared with it.
- */
-function comparable(value: unknown, typeName: string): string {
-  const exact = /^(int8|numeric)$/i.test(typeName);
-  if (exact && typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value)) return value;
-  // sqlx's name for it; the one-byte `"char"` keeps its quotes.
-  if (typeName === "CHAR" && typeof value === "string") {
-    return literal(value.replace(/ +$/, ""), typeName);
-  }
-  if (PAIRED.test(typeName) && !Number.isInteger(value)) {
-    return `${literal(String(value), typeName)}::${typeName.toLowerCase()}`;
-  }
-  return literal(value, typeName);
+  return conditions;
 }
 
 if (import.meta.vitest) {
@@ -164,27 +139,33 @@ if (import.meta.vitest) {
   const columns = [column("id"), column("customer"), column("region", "TEXT")];
   const customer = key(["orders", ["customer"]], ["customers", ["id"]]);
 
-  /** What each relation opens, as the call it makes. */
+  /** What each relation opens, its conditions in short. */
   function opened(
     keys: Partial<TableKeys>,
     pick: (relations: GridRelations) => Related[],
     types: QueryColumn[] = columns,
   ) {
-    const open = vi.fn<(schema: string, table: string, filter: string) => void>();
+    const open = vi.fn<(schema: string, table: string, conditions: KeyCondition[]) => void>();
     const relations = gridRelations(
       { primary_key: [], foreign_keys: [], referenced_by: [], ...keys },
       types,
       open,
     );
     for (const related of pick(relations)) related.open();
-    return open.mock.calls.map(([, table, filter]) => `${table} WHERE ${filter}`);
+    return open.mock.calls.map(([, table, conditions]) => {
+      const written = conditions.map(
+        ({ column: name, value, type_name, overlaps }) =>
+          `${name} ${overlaps ? "&&" : "="} ${type_name} ${JSON.stringify(value)}`,
+      );
+      return `${table}: ${written.join(", ")}`;
+    });
   }
 
   describe("gridRelations", () => {
     it("leads from a key's column to the row it names, and from no other", () => {
       const keys = { primary_key: [], foreign_keys: [customer] };
       expect(opened(keys, (r) => r.referenced([1, 42, "eu"], "customer"))).toEqual([
-        'customers WHERE "id" = 42',
+        "customers: id = INT4 42",
       ]);
       expect(opened(keys, (r) => r.referenced([1, 42, "eu"], "region"))).toEqual([]);
     });
@@ -197,8 +178,8 @@ if (import.meta.vitest) {
         ],
       };
       expect(opened(keys, (r) => r.referencing([7, 42, "eu"]))).toEqual([
-        'lines WHERE "order" = 7',
-        'refunds WHERE "Order\'s" = 7',
+        "lines: order = INT4 7",
+        "refunds: Order's = INT4 7",
       ]);
     });
 
@@ -207,7 +188,7 @@ if (import.meta.vitest) {
       for (const from of ["region", "customer"]) {
         expect(
           opened({ foreign_keys: [place] }, (r) => r.referenced([1, 42, "o'x"], from)),
-        ).toEqual([`places WHERE "area" = 'o''x' AND "owner" = 42`]);
+        ).toEqual([`places: area = TEXT "o'x", owner = INT4 42`]);
       }
     });
 
@@ -235,8 +216,8 @@ if (import.meta.vitest) {
       const from = (row: unknown[]) => (r: GridRelations) => r.referenced(row, "tenant");
 
       expect(opened(keys, from([1, 5, 6]), types)).toEqual([
-        'addresses WHERE "tenant" = 1 AND "id" = 5',
-        'addresses WHERE "tenant" = 1 AND "id" = 6',
+        "addresses: tenant = INT4 1, id = INT4 5",
+        "addresses: tenant = INT4 1, id = INT4 6",
       ]);
       const relations = gridRelations(
         { primary_key: [], ...keys, referenced_by: [] },
@@ -252,42 +233,6 @@ if (import.meta.vitest) {
       ]);
     });
 
-    it("leaves a numeric bare, which an integer column may be too narrow to read", () => {
-      const line = key(["lines", ["order"]], ["orders", ["id"]]);
-      for (const id of ["3000000000", "1.5"]) {
-        expect(
-          opened({ referenced_by: [line] }, (r) => r.referencing([id]), [column("id", "NUMERIC")]),
-        ).toEqual([`lines WHERE "order" = ${id}`]);
-      }
-      expect(
-        opened({ referenced_by: [line] }, (r) => r.referencing(["NaN"]), [column("id", "NUMERIC")]),
-      ).toEqual([`lines WHERE "order" = 'NaN'::numeric`]);
-    });
-
-    it("drops the padding of a char(n), which a varchar at the other end does not have", () => {
-      const country = key(["cities", ["country"]], ["countries", ["code"]]);
-      expect(
-        opened({ foreign_keys: [country] }, (r) => r.referenced([" ab  "], "country"), [
-          column("country", "CHAR"),
-        ]),
-      ).toEqual([`countries WHERE "code" = ' ab'`]);
-    });
-
-    it("reads a value as the type it came from, which the other end's may not be", () => {
-      const end = key(["lines", ["ref"]], ["orders", ["id"]]);
-      for (const [type, value, written] of [
-        ["FLOAT8", 1.5, "'1.5'::float8"],
-        ["FLOAT8", 2, "2"],
-        ["TIMESTAMP", "2025-01-01 10:00:00.0", "'2025-01-01 10:00:00.0'::timestamp"],
-        ["inet", "10.0.0.1/8", "'10.0.0.1/8'::inet"],
-        ["UUID", "a0", "'a0'"],
-      ] as const) {
-        expect(
-          opened({ referenced_by: [end] }, (r) => r.referencing([value]), [column("id", type)]),
-        ).toEqual([`lines WHERE "ref" = ${written}`]);
-      }
-    });
-
     it("leads by a period to the rows it overlaps, in both directions", () => {
       const booked = {
         ...key(["bookings", ["room", "during"]], ["rooms", ["id", "valid"]]),
@@ -299,22 +244,13 @@ if (import.meta.vitest) {
           column("room"),
           column("during", "daterange"),
         ]),
-      ).toEqual([`rooms WHERE "id" = 1 AND "valid" && '${during}'`]);
+      ).toEqual([`rooms: id = INT4 1, valid && daterange "${during}"`]);
       expect(
         opened({ referenced_by: [booked] }, (r) => r.referencing([1, during]), [
           column("id"),
           column("valid", "daterange"),
         ]),
-      ).toEqual([`bookings WHERE "room" = 1 AND "during" && '${during}'`]);
-    });
-
-    it("quotes a fraction, which bare would be another type than the column's", () => {
-      const rate = key(["orders", ["rate"]], ["rates", ["rate"]]);
-      expect(
-        opened({ foreign_keys: [rate] }, (r) => r.referenced([0.1], "rate"), [
-          column("rate", "FLOAT4"),
-        ]),
-      ).toEqual([`rates WHERE "rate" = '0.1'::float4`]);
+      ).toEqual([`bookings: room = INT4 1, during && daterange "${during}"`]);
     });
 
     it("says what each column names", () => {
