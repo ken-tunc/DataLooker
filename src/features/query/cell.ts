@@ -30,8 +30,8 @@ const OFFSET = /^GMT(?:([+-])(\d{2}):(\d{2})(?::(\d{2}))?)?$/;
 
 const offsetFormats = new Map<string, Intl.DateTimeFormat>();
 
-/** Seconds east of UTC in `timeZone` at `at`. Throws for a zone that does not exist. */
-export function offsetAt(at: Date, timeZone: string): number | null {
+/** Seconds east of UTC, asked of `Intl`, which takes microseconds to answer. */
+function readOffset(at: Date, timeZone: string): number | null {
   let format = offsetFormats.get(timeZone);
   if (!format) {
     format = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" });
@@ -42,6 +42,34 @@ export function offsetAt(at: Date, timeZone: string): number | null {
   if (!parts) return null;
   const [, sign, hours = "0", minutes = "0", seconds = "0"] = parts;
   return (sign === "-" ? -1 : 1) * (Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds));
+}
+
+const DAY_MS = 86_400_000;
+
+/** By zone and UTC day: the offset all day long, or "changes" for a day it changes on. */
+const dayOffsets = new Map<string, Map<number, number | null | "changes">>();
+
+/**
+ * Seconds east of UTC in `timeZone` at `at`. Throws for a zone that does not
+ * exist. A result can hold a million points on a few hundred days, so a day is
+ * read once: no zone has ever changed its offset twice within one, so a day
+ * that starts and ends on the same offset kept it.
+ */
+export function offsetAt(at: Date, timeZone: string): number | null {
+  let days = dayOffsets.get(timeZone);
+  if (!days) {
+    days = new Map();
+    dayOffsets.set(timeZone, days);
+  }
+  const day = Math.floor(at.getTime() / DAY_MS);
+  let offset = days.get(day);
+  if (offset === undefined) {
+    const first = readOffset(new Date(day * DAY_MS), timeZone);
+    const last = readOffset(new Date((day + 1) * DAY_MS - 1), timeZone);
+    offset = first === last ? first : "changes";
+    days.set(day, offset);
+  }
+  return offset === "changes" ? readOffset(at, timeZone) : offset;
 }
 
 const pad = (value: number, width = 2) => String(value).padStart(width, "0");
@@ -96,6 +124,7 @@ export function inTimeZone(value: unknown, timeZone: string): unknown {
 
 /** A result's rows with their points in time as they read in `timeZone`. */
 export function rowsInTimeZone({ columns, rows }: QueryResult, timeZone: string): unknown[][] {
+  if (!columns.some((column) => column.instant)) return rows;
   return rows.map((row) =>
     row.map((cell, column) => (columns[column]?.instant ? inTimeZone(cell, timeZone) : cell)),
   );
@@ -231,6 +260,34 @@ if (import.meta.vitest) {
       for (const text of [`at ${point}`, `${point} or so`]) {
         expect(inTimeZone(text, "Asia/Tokyo")).toBe(text);
       }
+    });
+  });
+
+  describe("offsetAt", () => {
+    it("is the offset at that moment, on a day the clocks change too", async () => {
+      const changes = [
+        ["America/New_York", "2025-03-09"],
+        ["America/New_York", "2025-11-02"],
+        ["Australia/Lord_Howe", "2025-04-05"],
+        // Samoa went to the other side of the date line.
+        ["Pacific/Apia", "2011-12-30"],
+        // Tokyo left its city's own clock.
+        ["Asia/Tokyo", "1887-12-31"],
+      ] as const;
+      // The day before and the one after as well.
+      const within = fc.integer({ min: -DAY_MS, max: 2 * DAY_MS });
+      await fc.assert(
+        fc.property(fc.constantFrom(...changes), within, ([zone, day], ms) => {
+          const at = new Date(Date.parse(`${day}T00:00:00Z`) + ms);
+          expect(offsetAt(at, zone)).toBe(readOffset(at, zone));
+        }),
+      );
+    });
+
+    it("moves at the second the clocks do", () => {
+      const before = Date.parse("2025-03-09T07:00:00Z") - 1;
+      expect(offsetAt(new Date(before), "America/New_York")).toBe(-5 * 3600);
+      expect(offsetAt(new Date(before + 1), "America/New_York")).toBe(-4 * 3600);
     });
   });
 

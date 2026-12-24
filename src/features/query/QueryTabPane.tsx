@@ -106,16 +106,12 @@ export function QueryTabPane({
   async function submit(scope: Scope, as: "rows" | "plan" | "analyze" | "trial" = "rows") {
     if (as !== "rows" && !postgres) return;
     if (busy || asking || trying !== null || resolving.current) return;
-    let target: Target | null | undefined;
     resolving.current = true;
-    try {
-      target = await editor.current?.target(scope);
-    } catch (error) {
-      show(`${describeError(error)} — nothing was run.`, "error");
-      return;
-    } finally {
-      resolving.current = false;
-    }
+    const target = await Promise.resolve(editor.current?.target(scope))
+      .catch((error: unknown) => show(`${describeError(error)} — nothing was run.`, "error"))
+      .finally(() => {
+        resolving.current = false;
+      });
     if (!target) return;
     if (as === "rows") {
       check.mutate(target);

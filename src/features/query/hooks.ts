@@ -40,14 +40,12 @@ export function useQueryRunner(connectionId: string) {
   const queryClient = useQueryClient();
 
   /** Holds the id a cancel is sent with for as long as the statement runs. */
-  async function cancellable<T>(send: (queryId: string) => Promise<T>): Promise<T> {
+  function cancellable<T>(send: (queryId: string) => Promise<T>): Promise<T> {
     const queryId = crypto.randomUUID();
     runningId.current = queryId;
-    try {
-      return await send(queryId);
-    } finally {
+    return send(queryId).finally(() => {
       runningId.current = null;
-    }
+    });
   }
 
   const run = useMutation({

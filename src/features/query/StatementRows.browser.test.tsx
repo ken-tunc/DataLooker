@@ -2,8 +2,21 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import type { QueryResult } from "../../bindings/QueryResult";
 import { renderApp, stubIpc } from "../../test/harness";
+import { sortedOrder } from "./arrange";
+import { rowsInTimeZone } from "./cell";
 import { Results } from "./Results";
 import { StatementRows } from "./StatementRows";
+
+// Watched, to tell when the rows are read or sorted again: a result can hold
+// hundreds of thousands.
+vi.mock("./cell", async (original) => {
+  const cell = await original<typeof import("./cell")>();
+  return { ...cell, rowsInTimeZone: vi.fn(cell.rowsInTimeZone) };
+});
+vi.mock("./arrange", async (original) => {
+  const arrange = await original<typeof import("./arrange")>();
+  return { ...arrange, sortedOrder: vi.fn(arrange.sortedOrder) };
+});
 
 const orders: QueryResult = {
   columns: [
@@ -50,6 +63,20 @@ async function show(result: QueryResult = orders) {
 }
 
 describe("a statement's rows", () => {
+  it("are neither read nor sorted again for a search", async () => {
+    const { header, ids, search } = await show();
+    await header(1).getByRole("button").click();
+    await expect.poll(ids).toEqual(["2", "1", "4", "3"]);
+    vi.mocked(rowsInTimeZone).mockClear();
+    vi.mocked(sortedOrder).mockClear();
+
+    await search.fill("ad");
+    await expect.poll(ids).toEqual(["2", "4"]);
+
+    expect(rowsInTimeZone).not.toHaveBeenCalled();
+    expect(sortedOrder).not.toHaveBeenCalled();
+  });
+
   it("are sorted by the column clicked, then the other way, then as they came", async () => {
     const { header, ids } = await show();
     const button = header(1).getByRole("button");

@@ -110,7 +110,16 @@ export default defineConfig({
   },
 
   // `lazyPlugins` keeps `vp check` / `vp lint` from loading the plugins.
-  plugins: lazyPlugins(() => [react(), babel({ presets: [reactCompilerPreset()] }), tailwindcss()]),
+  //
+  // By default the compiler leaves out what it cannot compile and says nothing,
+  // and since nothing here is memoized by hand, that is then worked out anew on
+  // every render. It is written for Babel 7: given Babel 8 it leaves out every
+  // component with a default among its props.
+  plugins: lazyPlugins(() => [
+    react(),
+    babel({ presets: [reactCompilerPreset({ panicThreshold: "all_errors" })] }),
+    tailwindcss(),
+  ]),
 
   // Keep Rust compile errors on screen instead of clearing them on every reload.
   clearScreen: false,

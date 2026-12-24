@@ -199,40 +199,43 @@ export function ResultGrid({
     if (!selection.bounds) return;
     const { top } = selection.bounds;
     const { columns, rows: cells, typed } = blockOf(selection.bounds);
+    const unsaved =
+      typed?.some((row, offset) => row.includes(true) || isNew?.(top + offset)) ?? false;
     try {
       await shareCells({
         connection_id: connectionId,
         source: from,
         columns,
         rows: cells,
-        unsaved: typed?.some((row, offset) => row.includes(true) || isNew?.(top + offset)) ?? false,
+        unsaved,
       });
-      const count = `${cells.length} ${cells.length === 1 ? "row" : "rows"}`;
-      show(`Shared ${count} with agents. Ask yours about what you shared.`, "success");
     } catch (error) {
       show(`Not shared: ${describeError(error)}`, "error");
+      return;
     }
+    const count = `${cells.length} ${cells.length === 1 ? "row" : "rows"}`;
+    show(`Shared ${count} with agents. Ask yours about what you shared.`, "success");
   }
 
   async function save(extension: "csv" | "json") {
     const saved = blockOf(null);
+    const written = extension === "csv" ? toCsv : toJson;
+    let file: string | null;
     try {
-      const file = await saveTextFile(
-        fileName,
-        extension,
-        extension === "csv" ? toCsv(saved) : toJson(saved),
-      );
-      if (file === null) return;
-      const count = `${saved.rows.length} ${saved.rows.length === 1 ? "row" : "rows"}`;
-      if (arrangement && arrangement.find !== "") {
-        show(`Saved ${count} to ${file} — only those the search finds.`, "info");
-      } else if (result.truncated) {
-        show(`Saved ${count} to ${file} — only the rows shown, not all there are.`, "info");
-      } else {
-        show(`Saved ${count} to ${file}.`, "success");
-      }
+      // Written in here: a result can be longer than a string may be.
+      file = await saveTextFile(fileName, extension, written(saved));
     } catch (error) {
       show(`${fileName}.${extension} was not saved: ${describeError(error)}`, "error");
+      return;
+    }
+    if (file === null) return;
+    const count = `${saved.rows.length} ${saved.rows.length === 1 ? "row" : "rows"}`;
+    if (arrangement && arrangement.find !== "") {
+      show(`Saved ${count} to ${file} — only those the search finds.`, "info");
+    } else if (result.truncated) {
+      show(`Saved ${count} to ${file} — only the rows shown, not all there are.`, "info");
+    } else {
+      show(`Saved ${count} to ${file}.`, "success");
     }
   }
 
