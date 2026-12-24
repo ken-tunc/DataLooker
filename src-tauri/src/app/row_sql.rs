@@ -7,9 +7,9 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use crate::app::App;
-use crate::drivers::postgres::{quote, quote_element};
+use crate::drivers::postgres::quote;
 use crate::drivers::QueryColumn;
-use crate::sql_text::{is_number, quote_literal, Dialect};
+use crate::sql_text::{is_number, quote_element, quote_literal, Dialect};
 
 /// Cells of a table's rows, as the grid shows them.
 #[derive(Debug, Deserialize, TS)]
@@ -166,10 +166,10 @@ fn array(items: &[Value], json: bool, out: &mut String) {
             out.push(',');
         }
         match item {
-            Value::Null => out.push_str("NULL"),
+            Value::Null => out.push_str(&quote_element(None)),
             Value::Array(inner) if !json => array(inner, json, out),
-            document if json => quote_element(&document.to_string(), out),
-            item => quote_element(&shown(item), out),
+            document if json => out.push_str(&quote_element(Some(&document.to_string()))),
+            item => out.push_str(&quote_element(Some(&shown(item)))),
         }
     }
     out.push('}');

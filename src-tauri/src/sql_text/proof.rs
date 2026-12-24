@@ -369,7 +369,119 @@ pub open spec fn expected(s: Seq<u8>, at: int, values: Seq<Value<'_>>, dialect: 
     }
 }
 
+// How PostgreSQL reads an element of an array's text.
+
+pub open spec fn array_space(byte: u8) -> bool {
+    byte == b' ' || b'\t' <= byte <= b'\r'
+}
+
+/// Whether `byte` says something about the array, or is dropped around an element.
+pub open spec fn telling(byte: u8) -> bool {
+    byte == b'{' || byte == b'}' || byte == b',' || byte == b'"' || byte == b'\\' || array_space(byte)
+}
+
+/// `NULL` in any case, which unquoted is no text.
+pub open spec fn null_word(s: Seq<u8>) -> bool {
+    &&& s.len() == 4
+    &&& s[0] == b'N' || s[0] == b'n'
+    &&& s[1] == b'U' || s[1] == b'u'
+    &&& s[2] == b'L' || s[2] == b'l'
+    &&& s[3] == b'L' || s[3] == b'l'
+}
+
+/// The text from `at` to the `"` that closes it, and where that ends. Unlike in
+/// a string, a backslash stands only for the byte behind it.
+pub open spec fn read_element(s: Seq<u8>, at: int) -> Option<(Seq<u8>, int)>
+    decreases s.len() - at,
+{
+    if at < 0 || at >= s.len() {
+        None
+    } else if s[at] == b'\\' {
+        if at + 1 >= s.len() {
+            None
+        } else {
+            prepend(s[at + 1], read_element(s, at + 2))
+        }
+    } else if s[at] == b'"' {
+        Some((Seq::empty(), at + 1))
+    } else {
+        prepend(s[at], read_element(s, at + 1))
+    }
+}
+
+pub open spec fn plain_end(s: Seq<u8>, at: int) -> int
+    decreases s.len() - at,
+{
+    if 0 <= at < s.len() && !telling(s[at]) {
+        plain_end(s, at + 1)
+    } else {
+        at
+    }
+}
+
+/// Whether an element ends at `at`, since the next one or the end of the array
+/// follows.
+pub open spec fn closes(s: Seq<u8>, at: int) -> bool {
+    0 <= at < s.len() && (s[at] == b',' || s[at] == b'}')
+}
+
+/// The element at `at`, itself `None` when null, and where it ends. PostgreSQL
+/// reads more than this: an unquoted element may have a backslash, or a space
+/// inside it. Neither is written, so `None` stands for them.
+pub open spec fn element_at(s: Seq<u8>, at: int) -> Option<(Option<Seq<u8>>, int)> {
+    if at < 0 || at >= s.len() {
+        None
+    } else if s[at] == b'"' {
+        match read_element(s, at + 1) {
+            Some((text, end)) if closes(s, end) => Some((Some(text), end)),
+            _ => None,
+        }
+    } else {
+        let end = plain_end(s, at);
+        let text = s.subrange(at, end);
+        if end == at || !closes(s, end) {
+            None
+        } else if null_word(text) {
+            Some((None, end))
+        } else {
+            Some((Some(text), end))
+        }
+    }
+}
+
+/// Whether `s` holds `element` at `at`, as an array does.
+pub open spec fn stands(s: Seq<u8>, at: int, element: Seq<u8>) -> bool {
+    &&& 0 <= at
+    &&& closes(s, at + element.len())
+    &&& s.subrange(at, at + element.len()) == element
+}
+
 // What the code writes.
+
+pub open spec fn item(text: Option<&[u8]>) -> Option<Seq<u8>> {
+    match text {
+        Some(text) => Some(text@),
+        None => None,
+    }
+}
+
+pub open spec fn bare(text: Seq<u8>) -> bool {
+    &&& text.len() > 0
+    &&& !null_word(text)
+    &&& forall|i: int| 0 <= i < text.len() ==> !telling(#[trigger] text[i])
+}
+
+pub open spec fn backslashed(text: Seq<u8>) -> Seq<u8>
+    decreases text.len(),
+{
+    if text.len() == 0 {
+        Seq::empty()
+    } else if text[0] == b'"' || text[0] == b'\\' {
+        seq![b'\\', text[0]] + backslashed(text.drop_first())
+    } else {
+        seq![text[0]] + backslashed(text.drop_first())
+    }
+}
 
 pub open spec fn escape(byte: u8, quote: u8, style: Style) -> Seq<u8> {
     if byte == quote {
@@ -603,6 +715,117 @@ pub proof fn lemma_identifier(name: Seq<u8>, dialect: Dialect)
     assert(s.push(b' ').subrange(0, s.len() as int) =~= s);
     lemma_quoted_read(s, 0, name, quote, style);
     lemma_quoted_read(s.push(b' '), 0, name, quote, style);
+}
+
+proof fn lemma_plain_end(s: Seq<u8>, at: int, end: int)
+    requires
+        0 <= at <= end,
+        closes(s, end),
+        forall|i: int| at <= i < end ==> !telling(#[trigger] s[i]),
+    ensures
+        plain_end(s, at) == end,
+    decreases end - at,
+{
+    if at < end {
+        lemma_plain_end(s, at + 1, end);
+    }
+}
+
+proof fn lemma_unquoted_read(text: Seq<u8>)
+    requires
+        text.len() > 0,
+        forall|i: int| 0 <= i < text.len() ==> !telling(#[trigger] text[i]),
+    ensures
+        forall|s: Seq<u8>, at: int| #[trigger] stands(s, at, text) ==> element_at(s, at) == Some(
+            (if null_word(text) { None } else { Some(text) }, at + text.len()),
+        ),
+{
+    assert forall|s: Seq<u8>, at: int| #[trigger] stands(s, at, text) implies element_at(s, at)
+        == Some((if null_word(text) { None } else { Some(text) }, at + text.len())) by {
+        let end = at + text.len();
+        assert forall|i: int| at <= i < end implies !telling(#[trigger] s[i]) by {
+            assert(s.subrange(at, end)[i - at] == text[i - at]);
+        }
+        lemma_plain_end(s, at, end);
+        assert(!telling(s[at]));
+    }
+}
+
+pub proof fn lemma_bare_read(text: Seq<u8>)
+    requires
+        bare(text),
+    ensures
+        forall|s: Seq<u8>, at: int| #[trigger] stands(s, at, text) ==> element_at(s, at) == Some(
+            (Some(text), at + text.len()),
+        ),
+{
+    lemma_unquoted_read(text);
+}
+
+pub proof fn lemma_null_read(word: Seq<u8>)
+    requires
+        word == seq![b'N', b'U', b'L', b'L'],
+    ensures
+        forall|s: Seq<u8>, at: int| #[trigger] stands(s, at, word) ==> element_at(s, at) == Some(
+            (None::<Seq<u8>>, at + word.len()),
+        ),
+{
+    lemma_unquoted_read(word);
+}
+
+proof fn lemma_backslashed_read(s: Seq<u8>, at: int, text: Seq<u8>)
+    requires
+        0 <= at,
+        at + backslashed(text).len() < s.len(),
+        s.subrange(at, at + backslashed(text).len()) == backslashed(text),
+        s[at + backslashed(text).len()] == b'"',
+    ensures
+        read_element(s, at) == Some((text, at + backslashed(text).len() + 1)),
+    decreases text.len(),
+{
+    let all = backslashed(text);
+    if text.len() == 0 {
+        assert(text =~= Seq::empty());
+    } else {
+        let rest = backslashed(text.drop_first());
+        let first = all.len() - rest.len();
+        let here = s.subrange(at, at + all.len());
+        assert(s.subrange(at + first, at + first + rest.len()) =~= rest) by {
+            assert forall|i: int| 0 <= i < rest.len() implies s[at + first + i] == rest[i] by {
+                assert(here[first + i] == all[first + i]);
+            }
+        }
+        assert(s[at] == here[0]);
+        if first == 2 {
+            assert(s[at + 1] == here[1]);
+        }
+        lemma_backslashed_read(s, at + first, text.drop_first());
+        assert(seq![text[0]] + text.drop_first() =~= text);
+    }
+}
+
+pub proof fn lemma_quoted_element_read(text: Seq<u8>)
+    ensures
+        ({
+            let element = seq![b'"'] + backslashed(text) + seq![b'"'];
+            forall|s: Seq<u8>, at: int| #[trigger] stands(s, at, element) ==> element_at(s, at)
+                == Some((Some(text), at + element.len()))
+        }),
+{
+    let inner = backslashed(text);
+    let element = seq![b'"'] + inner + seq![b'"'];
+    assert forall|s: Seq<u8>, at: int| #[trigger] stands(s, at, element) implies element_at(s, at)
+        == Some((Some(text), at + element.len())) by {
+        let here = s.subrange(at, at + element.len());
+        assert(s[at] == here[0]);
+        assert(s[at + 1 + inner.len()] == here[1 + inner.len() as int]);
+        assert(s.subrange(at + 1, at + 1 + inner.len()) =~= inner) by {
+            assert forall|i: int| 0 <= i < inner.len() implies s[at + 1 + i] == inner[i] by {
+                assert(here[1 + i] == element[1 + i]);
+            }
+        }
+        lemma_backslashed_read(s, at + 1, text);
+    }
 }
 
 // That a lexeme is read the same wherever it stands, as long as what follows it

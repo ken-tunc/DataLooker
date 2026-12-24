@@ -14,6 +14,8 @@ use serde_json::{Number, Value};
 use sqlx::postgres::{PgRow, PgTypeInfo, PgTypeKind, PgValueFormat};
 use sqlx::{Column, Row, TypeInfo, ValueRef};
 
+use crate::sql_text::quote_element;
+
 /// Beyond this, JavaScript rounds a number, so it is sent as a string.
 const SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
@@ -280,7 +282,7 @@ fn array_literal(
 ) -> Result<(), String> {
     let Some((&length, inner)) = lengths.split_first() else {
         let Some(element) = element(bytes)? else {
-            out.push_str("NULL");
+            out.push_str(&quote_element(None));
             return Ok(());
         };
         let element = match scalar(element, builtin)? {
@@ -289,7 +291,7 @@ fn array_literal(
             Value::Bool(false) if matches!(builtin, Builtin::Bool) => "f".into(),
             other => other.to_string(),
         };
-        quote_element(&element, out);
+        out.push_str(&quote_element(Some(&element)));
         return Ok(());
     };
     out.push('{');
@@ -301,27 +303,6 @@ fn array_literal(
     }
     out.push('}');
     Ok(())
-}
-
-/// As PostgreSQL writes one, quoted only where it would be misread.
-pub fn quote_element(element: &str, out: &mut String) {
-    let quoted = element.is_empty()
-        || element.eq_ignore_ascii_case("NULL")
-        || element.chars().any(|c| {
-            matches!(c, '{' | '}' | ',' | '"' | '\\') || c.is_ascii_whitespace() || c == '\x0b'
-        });
-    if !quoted {
-        out.push_str(element);
-        return;
-    }
-    out.push('"');
-    for c in element.chars() {
-        if matches!(c, '"' | '\\') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out.push('"');
 }
 
 /// Base-10000 digits, most significant first; the first is worth

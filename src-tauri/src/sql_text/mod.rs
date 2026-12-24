@@ -18,7 +18,7 @@ use vstd::prelude::*;
 #[cfg(not(verus_only))]
 mod strings;
 #[cfg(not(verus_only))]
-pub use strings::{quote_literal, quote_name, string};
+pub use strings::{quote_element, quote_literal, quote_name, string};
 
 /// The drivers quote differently, so they disagree on what is a blank.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -625,6 +625,102 @@ pub fn identifier(name: &[u8], dialect: Dialect) -> Vec<u8> {
     proof! {
         assert(out@ =~= quoted(name@, quote, style_of(quote, dialect)));
         lemma_identifier(name@, dialect);
+    }
+    out
+}
+
+/// Whether an array's element is read as something else unless it is quoted.
+#[cfg_attr(verus_only, verus_spec(yes => ensures yes == !bare(text@)))]
+fn needs_quotes(text: &[u8]) -> bool {
+    let null = text.len() == 4
+        && (text[0] == b'N' || text[0] == b'n')
+        && (text[1] == b'U' || text[1] == b'u')
+        && (text[2] == b'L' || text[2] == b'l')
+        && (text[3] == b'L' || text[3] == b'l');
+    if null || text.is_empty() {
+        return true;
+    }
+    let mut at = 0;
+    #[cfg_attr(verus_only, verus_spec(
+        invariant
+            at <= text@.len(),
+            text@.len() > 0,
+            !null_word(text@),
+            forall|i: int| 0 <= i < at ==> !telling(#[trigger] text@[i]),
+        decreases text@.len() - at,
+    ))]
+    while at < text.len() {
+        let byte = text[at];
+        if matches!(
+            byte,
+            b'{' | b'}' | b',' | b'"' | b'\\' | b' ' | b'\t'..=b'\r'
+        ) {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+/// An element of a PostgreSQL array's text, `None` for a null one, quoted only
+/// where PostgreSQL itself would.
+#[cfg_attr(verus_only, verus_spec(out =>
+    ensures
+        forall|s: Seq<u8>, at: int| #[trigger] stands(s, at, out@)
+            ==> element_at(s, at) == Some((item(text), at + out@.len())),
+))]
+// Verus does not know what is in a byte string.
+#[allow(clippy::byte_char_slices)]
+pub fn element(text: Option<&[u8]>) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let Some(text) = text else {
+        push(&mut out, &[b'N', b'U', b'L', b'L']);
+        #[cfg(verus_only)]
+        proof! { lemma_null_read(out@); }
+        return out;
+    };
+    if !needs_quotes(text) {
+        push(&mut out, text);
+        #[cfg(verus_only)]
+        proof! {
+            assert(out@ =~= text@);
+            lemma_bare_read(text@);
+        }
+        return out;
+    }
+    out.push(b'"');
+    let mut at = 0;
+    #[cfg(verus_only)]
+    proof! { assert(text@.skip(0) =~= text@); }
+    #[cfg_attr(verus_only, verus_spec(
+        invariant
+            at <= text@.len(),
+            out@ + backslashed(text@.skip(at as int)) == seq![b'"'] + backslashed(text@),
+        decreases text@.len() - at,
+    ))]
+    while at < text.len() {
+        let byte = text[at];
+        #[cfg(verus_only)]
+        proof_decl! { let ghost before = out@; }
+        if byte == b'"' || byte == b'\\' {
+            out.push(b'\\');
+        }
+        out.push(byte);
+        #[cfg(verus_only)]
+        proof! {
+            assert(text@.skip(at as int).drop_first() =~= text@.skip(at + 1));
+            assert(out@ + backslashed(text@.skip(at + 1))
+                =~= before + backslashed(text@.skip(at as int)));
+        }
+        at += 1;
+    }
+    #[cfg(verus_only)]
+    proof! { assert(out@ + backslashed(text@.skip(at as int)) =~= out@); }
+    out.push(b'"');
+    #[cfg(verus_only)]
+    proof! {
+        assert(out@ =~= seq![b'"'] + backslashed(text@) + seq![b'"']);
+        lemma_quoted_element_read(text@);
     }
     out
 }
