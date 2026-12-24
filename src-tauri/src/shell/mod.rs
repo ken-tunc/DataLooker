@@ -15,7 +15,13 @@ pub struct ShellRegistry {
     running: Mutex<HashMap<String, Arc<ShellRun>>>,
     /// The command that last ended well, by the port it was to forward: one
     /// like `ssh -f` leaves its tunnel there with no run to show for it.
-    left: Mutex<HashMap<u16, String>>,
+    left: Mutex<HashMap<u16, Arc<Left>>>,
+}
+
+/// What a command that ended well may have left running.
+pub struct Left {
+    pub command: String,
+    pub for_agent: bool,
 }
 
 impl ShellRegistry {
@@ -64,25 +70,38 @@ impl ShellRegistry {
             .collect()
     }
 
+    /// Whether an agent's command is up, or left something.
     pub fn any_for_agent(&self) -> bool {
+        // In this order, since a run that ends is put in `left` before it is
+        // taken out of `running`.
         self.running
             .lock()
             .unwrap()
             .values()
             .any(|run| run.is_for_agent())
+            || self
+                .left
+                .lock()
+                .unwrap()
+                .values()
+                .any(|left| left.for_agent)
     }
 
-    pub fn leave(&self, port: u16, command: &str) {
-        self.left.lock().unwrap().insert(port, command.to_string());
+    pub fn leave(&self, port: u16, left: Left) {
+        self.left.lock().unwrap().insert(port, Arc::new(left));
     }
 
-    pub fn left_on(&self, port: u16) -> Option<String> {
+    pub fn left_on(&self, port: u16) -> Option<Arc<Left>> {
         self.left.lock().unwrap().get(&port).cloned()
     }
 
-    /// For a port found with nothing on it.
-    pub fn forget_left(&self, port: u16) {
-        self.left.lock().unwrap().remove(&port);
+    /// For a port found with nothing on it since `seen` was read. What another
+    /// command has left there meanwhile stays.
+    pub fn forget_left(&self, port: u16, seen: &Arc<Left>) {
+        let mut left = self.left.lock().unwrap();
+        if left.get(&port).is_some_and(|left| Arc::ptr_eq(left, seen)) {
+            left.remove(&port);
+        }
     }
 
     pub fn running(&self) -> Vec<String> {
@@ -136,6 +155,26 @@ mod tests {
 
         assert_eq!(registry.take_all().len(), 2);
         assert!(registry.running().is_empty());
+    }
+
+    #[test]
+    fn what_was_left_since_a_port_was_knocked_on_is_not_forgotten() {
+        let registry = ShellRegistry::default();
+        let left = || Left {
+            command: "ssh -f".into(),
+            for_agent: true,
+        };
+        registry.leave(5432, left());
+        let seen = registry.left_on(5432).unwrap();
+
+        registry.leave(5432, left());
+        registry.forget_left(5432, &seen);
+        let since = registry.left_on(5432).unwrap();
+        assert!(registry.any_for_agent());
+
+        registry.forget_left(5432, &since);
+        assert!(registry.left_on(5432).is_none());
+        assert!(!registry.any_for_agent());
     }
 
     #[test]

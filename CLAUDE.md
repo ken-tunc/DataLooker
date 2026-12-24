@@ -233,7 +233,10 @@ connection marked production: there the reader decides when a way in is open. Tw
 forward the same local port, and whatever answers there may be another connection's
 database, so an agent is refused while a different command holds the port, and the reader's
 command takes the port from one an agent had started. Until it does, the reader is refused
-too, since they never opened that tunnel and could write through it unaware. Marking a
+too, since they never opened that tunnel and could write through it unaware. The same holds
+for a tunnel an agent's command left behind, as `ssh -f` does, which only the reader can stop.
+Whose tunnel it is is asked again once a session has connected and before anything runs on
+it, because one can open between the first asking and the connecting. Marking a
 connection production stops a command an agent had started for it.
 
 ## Processes

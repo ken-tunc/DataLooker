@@ -131,7 +131,9 @@ impl App {
         }
         let session = self
             .sessions
-            .get(id, whose, &self.pool, self.secrets.as_ref())
+            .get(id, whose, &self.pool, self.secrets.as_ref(), |record| {
+                self.port_gate(record, whose)
+            })
             .await?;
         // Again, because the command or the keychain may have taken a while,
         // and the reader can close the connection to agents meanwhile.

@@ -6,10 +6,10 @@ use sqlx::SqlitePool;
 
 use tokio_util::sync::CancellationToken;
 
-use crate::db::connection::{self, DriverConfig};
+use crate::db::connection::{self, ConnectionRecord, DriverConfig};
 use crate::db::limits::HiddenColumn;
 use crate::drivers::bigquery::{BigQuerySession, Estimate};
-use crate::drivers::postgres::{Edits, Plan, PostgresSession};
+use crate::drivers::postgres::{Edits, Gate, Plan, PostgresSession};
 use crate::drivers::{
     Column, Index, Preview, QueryPlan, QueryResult, Reading, Risk, SchemaDiagram, SchemaTree,
     TableDefinition, TableKeys, TablePage, TableShape, TransactionState, Trial,
@@ -371,12 +371,15 @@ struct Registry {
 }
 
 impl SessionRegistry {
+    /// `gate` makes the gate of a session opened here from the record it is
+    /// opened with, so the two cannot disagree about where it goes.
     pub async fn get(
         &self,
         id: &str,
         whose: Whose,
         pool: &SqlitePool,
         secrets: &dyn SecretStore,
+        gate: impl Fn(&ConnectionRecord) -> Gate,
     ) -> Result<Arc<Session>, AppError> {
         loop {
             let closes = {
@@ -387,7 +390,7 @@ impl SessionRegistry {
                 registry.closes(id)
             };
 
-            let session = Arc::new(self.open(id, whose, pool, secrets).await?);
+            let session = Arc::new(self.open(id, whose, pool, secrets, &gate).await?);
 
             let mut registry = self.0.lock().unwrap();
             if registry.closes(id) != closes {
@@ -408,10 +411,12 @@ impl SessionRegistry {
         whose: Whose,
         pool: &SqlitePool,
         secrets: &dyn SecretStore,
+        gate: impl Fn(&ConnectionRecord) -> Gate,
     ) -> Result<Session, AppError> {
         let record = connection::find_by_id(pool, id)
             .await?
             .ok_or_else(|| AppError::NotFound(id.to_string()))?;
+        let gate = gate(&record);
         match record.config {
             DriverConfig::Postgres {
                 host,
@@ -422,7 +427,8 @@ impl SessionRegistry {
                 let secret = secrets
                     .get(id)?
                     .ok_or_else(|| AppError::Secret(format!("no password stored for {id}")))?;
-                let session = PostgresSession::new(&host, port, &database, &username, &secret);
+                let session =
+                    PostgresSession::new(&host, port, &database, &username, &secret).gated(gate);
                 // A default only; `execute_reading` is what enforces it.
                 Ok(Session::Postgres(match whose {
                     Whose::Reader => session,
@@ -507,6 +513,10 @@ mod tests {
         }
     }
 
+    fn open_gate(_: &ConnectionRecord) -> Gate {
+        Box::new(|| Ok(()))
+    }
+
     #[tokio::test]
     async fn the_same_connection_id_gets_the_same_session() {
         let pool = open_in_memory().await.unwrap();
@@ -518,18 +528,18 @@ mod tests {
         let registry = SessionRegistry::default();
 
         let first = registry
-            .get("id-1", Whose::Reader, &pool, &secrets)
+            .get("id-1", Whose::Reader, &pool, &secrets, open_gate)
             .await
             .unwrap();
         let second = registry
-            .get("id-1", Whose::Reader, &pool, &secrets)
+            .get("id-1", Whose::Reader, &pool, &secrets, open_gate)
             .await
             .unwrap();
         assert!(Arc::ptr_eq(&first, &second));
 
         registry.close("id-1");
         let reopened = registry
-            .get("id-1", Whose::Reader, &pool, &secrets)
+            .get("id-1", Whose::Reader, &pool, &secrets, open_gate)
             .await
             .unwrap();
         assert!(!Arc::ptr_eq(&first, &reopened));
@@ -545,7 +555,7 @@ mod tests {
         secrets.set("id-1", "hunter2").unwrap();
         let registry = SessionRegistry::default();
         registry
-            .get("id-1", Whose::Reader, &pool, &secrets)
+            .get("id-1", Whose::Reader, &pool, &secrets, open_gate)
             .await
             .unwrap();
 
@@ -562,7 +572,10 @@ mod tests {
         let secrets = InMemorySecretStore::default();
         let registry = SessionRegistry::default();
 
-        let Err(err) = registry.get("ghost", Whose::Reader, &pool, &secrets).await else {
+        let Err(err) = registry
+            .get("ghost", Whose::Reader, &pool, &secrets, open_gate)
+            .await
+        else {
             panic!("an unknown connection has no session to open");
         };
 
@@ -578,7 +591,10 @@ mod tests {
             .unwrap();
         let registry = SessionRegistry::default();
 
-        let Err(err) = registry.get("id-1", Whose::Reader, &pool, &secrets).await else {
+        let Err(err) = registry
+            .get("id-1", Whose::Reader, &pool, &secrets, open_gate)
+            .await
+        else {
             panic!("a connection without a password has no session to open");
         };
 

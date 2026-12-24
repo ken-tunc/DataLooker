@@ -11,7 +11,7 @@ use tokio::sync::{broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 
-use super::ShellRegistry;
+use super::{Left, ShellRegistry};
 use crate::error::AppError;
 
 /// A failing tunnel says why in its last few lines; a working one can talk for
@@ -51,7 +51,7 @@ pub struct ShellRun {
     /// The port on this machine it is expected to forward, if any.
     pub local_port: Option<u16>,
     /// Started for an agent, and not since asked for by the reader.
-    for_agent: AtomicBool,
+    for_agent: Arc<AtomicBool>,
     /// The group the shell leads; its id is the shell's pid.
     group: Option<i32>,
     child: Mutex<Option<Child>>,
@@ -97,7 +97,7 @@ impl ShellRun {
             id: uuid::Uuid::new_v4().to_string(),
             command: command.to_string(),
             local_port,
-            for_agent: AtomicBool::new(for_agent),
+            for_agent: Arc::new(AtomicBool::new(for_agent)),
             group: child.id().map(|pid| pid as i32),
             child: Mutex::new(Some(child)),
             output: Arc::new(Mutex::new(VecDeque::new())),
@@ -145,6 +145,7 @@ impl ShellRun {
         let connection_id = self.connection_id.clone();
         let run_id = self.id.clone();
         let left = self.local_port.map(|port| (port, self.command.clone()));
+        let for_agent = self.for_agent.clone();
         let output = self.output.clone();
         let reaped = self.reaped.clone();
         let failed = self.failed.clone();
@@ -192,7 +193,8 @@ impl ShellRun {
             }
 
             if let (Some(0), Some((port, command))) = (code, left) {
-                registry.leave(port, &command);
+                let for_agent = for_agent.load(Ordering::Relaxed);
+                registry.leave(port, Left { command, for_agent });
             }
             // Before announcing, so a listener that asks what is running agrees.
             registry.remove_run(&connection_id, &run_id);
@@ -235,7 +237,7 @@ impl ShellRun {
             id: uuid::Uuid::new_v4().to_string(),
             command: String::new(),
             local_port: None,
-            for_agent: AtomicBool::new(false),
+            for_agent: Arc::new(AtomicBool::new(false)),
             group: None,
             child: Mutex::new(None),
             output: Arc::new(Mutex::new(VecDeque::new())),

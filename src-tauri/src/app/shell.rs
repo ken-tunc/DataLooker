@@ -7,10 +7,11 @@ use tokio::net::{TcpStream, UnixStream};
 use tokio::sync::broadcast;
 
 use crate::app::App;
-use crate::db::connection::{self, DriverConfig};
+use crate::db::connection::{self, ConnectionRecord, DriverConfig};
+use crate::drivers::postgres::Gate;
 use crate::drivers::session::Whose;
 use crate::error::AppError;
-use crate::shell::{ShellExit, ShellRun, ShellStart};
+use crate::shell::{ShellExit, ShellRegistry, ShellRun, ShellStart};
 
 /// How long one attempt to reach the database's address may take.
 const KNOCK: Duration = Duration::from_secs(2);
@@ -46,6 +47,15 @@ impl App {
                 self.stop_command(&run.connection_id).await;
             }
         }
+        self.forget_left_if_gone(&record.config).await;
+        // Nothing here can stop what a command left, and this one, unable to
+        // take the port, may run on without it.
+        if let Some(port) = port {
+            let left = self.shells.left_on(port);
+            if left.is_some_and(|left| left.for_agent && left.command != command) {
+                return Err(left_by_agent());
+            }
+        }
         self.start(connection_id, &command, port, false)?;
         Ok(())
     }
@@ -68,42 +78,27 @@ impl App {
         // unless both have the same command and so share a tunnel. Asked even
         // while this connection's own command is up: `ssh` runs on without a
         // port it could not take.
-        let taken = port.is_some_and(|port| {
-            self.shells
-                .forwarding(port)
-                .iter()
-                .any(|run| run.connection_id != connection_id && run.command != *command)
-        });
-        if taken {
-            return Err(AppError::Conflict(
-                "another connection's command is using this connection's local port; ask the \
-                 reader to stop that command first"
-                    .into(),
-            ));
+        if let Some(port) = port {
+            port_not_forwarded(&self.shells, connection_id, command, port, Whose::Agent)?;
         }
 
         let failed = if let Some(run) = self.shells.get(connection_id) {
             run.failed()
         } else {
+            let left = port.and_then(|port| self.shells.left_on(port));
             let reachable = match &address {
                 Some(address) => address.answers().await,
                 // Nothing to knock on, so it is run once for each session.
                 None => self.sessions.peek(connection_id, Whose::Agent).is_some(),
             };
             if reachable {
-                let left = port.and_then(|port| self.shells.left_on(port));
-                if left.is_some_and(|left| left != *command) {
-                    return Err(AppError::Conflict(
-                        "what another connection's command left running may be using this \
-                         connection's local port; ask the reader to stop it, or to run this \
-                         connection's command"
-                            .into(),
-                    ));
+                if left.is_some_and(|left| left.command != *command) {
+                    return Err(left_by_another());
                 }
                 return Ok(());
             }
-            if let Some(port) = port {
-                self.shells.forget_left(port);
+            if let (Some(port), Some(left)) = (port, &left) {
+                self.shells.forget_left(port, left);
             }
             if record.production {
                 return match address {
@@ -207,8 +202,10 @@ impl App {
     }
 
     /// Refuses the reader a connection whose port a command started for an
-    /// agent holds. They did not open that tunnel, so nothing would tell them
-    /// that what they write lands in the other connection's database.
+    /// agent holds, or left something on. They did not open that tunnel, so
+    /// nothing would tell them that what they write lands in the other
+    /// connection's database. `port_gate` holds the same where they connect;
+    /// this also refuses a session connected before.
     pub(super) async fn keep_reader_from_agents_port(
         &self,
         connection_id: &str,
@@ -219,21 +216,49 @@ impl App {
         let Some(record) = connection::find_by_id(&self.pool, connection_id).await? else {
             return Ok(());
         };
+        self.forget_left_if_gone(&record.config).await;
+        self.port_gate(&record, Whose::Reader)()
+    }
+
+    /// Asked where a session connects, because a command can start between a
+    /// caller being let through and its session connecting: it may first wait
+    /// for the keychain, or behind another statement.
+    ///
+    /// Asked once connected, it misses no tunnel it could have gone through:
+    /// a run is registered as it is spawned, long before it can forward
+    /// anything, and stays so until it is killed or what it left is noted.
+    pub(super) fn port_gate(&self, record: &ConnectionRecord, whose: Whose) -> Gate {
         // One with no command may be meant to share the tunnel.
-        let (Some(command), Some(port)) = (&record.command, local_port(&record.config)) else {
-            return Ok(());
+        let (Some(command), Some(port)) = (record.command.clone(), local_port(&record.config))
+        else {
+            return Box::new(|| Ok(()));
         };
-        let taken = self.shells.forwarding(port).iter().any(|run| {
-            run.is_for_agent() && run.connection_id != connection_id && run.command != *command
-        });
-        if taken {
-            return Err(AppError::Conflict(
-                "a command started for an agent on another connection is using this connection's \
-                 local port; run this connection's command to take it"
-                    .into(),
-            ));
+        let shells = Arc::clone(&self.shells);
+        let connection_id = record.id.clone();
+        Box::new(move || {
+            // Before what was left, which is noted before the run is taken out.
+            port_not_forwarded(&shells, &connection_id, &command, port, whose)?;
+            match shells.left_on(port) {
+                Some(left) if left.command == command => Ok(()),
+                Some(_) if whose == Whose::Agent => Err(left_by_another()),
+                Some(left) if left.for_agent => Err(left_by_agent()),
+                _ => Ok(()),
+            }
+        })
+    }
+
+    /// Nothing says when what a command left has ended, but a port that does
+    /// not answer has nothing on it.
+    async fn forget_left_if_gone(&self, config: &DriverConfig) {
+        let (Some(address), Some(port)) = (address(config), local_port(config)) else {
+            return;
+        };
+        let Some(left) = self.shells.left_on(port) else {
+            return;
+        };
+        if !address.answers().await {
+            self.shells.forget_left(port, &left);
         }
-        Ok(())
     }
 
     /// For an app on its way out, synchronously: the runtime is going, and a
@@ -255,6 +280,55 @@ impl App {
     pub fn command_starts(&self) -> broadcast::Receiver<ShellStart> {
         self.starts.subscribe()
     }
+}
+
+/// Refuses a port that another connection's command is up to forward: any
+/// command to an agent, and to the reader one started for an agent. One with
+/// the same command is the same tunnel.
+fn port_not_forwarded(
+    shells: &ShellRegistry,
+    connection_id: &str,
+    command: &str,
+    port: u16,
+    whose: Whose,
+) -> Result<(), AppError> {
+    let taken = shells.forwarding(port).iter().any(|run| {
+        run.connection_id != connection_id
+            && run.command != command
+            && (whose == Whose::Agent || run.is_for_agent())
+    });
+    if !taken {
+        return Ok(());
+    }
+    Err(AppError::Conflict(
+        match whose {
+            Whose::Agent => {
+                "another connection's command is using this connection's local port; ask the \
+                 reader to stop that command first"
+            }
+            Whose::Reader => {
+                "a command started for an agent on another connection is using this connection's \
+                 local port; run this connection's command to take it"
+            }
+        }
+        .into(),
+    ))
+}
+
+fn left_by_another() -> AppError {
+    AppError::Conflict(
+        "what another connection's command left running may be using this connection's local \
+         port; ask the reader to stop it, or to run this connection's command"
+            .into(),
+    )
+}
+
+fn left_by_agent() -> AppError {
+    AppError::Conflict(
+        "what a command started for an agent on another connection left running may be using this \
+         connection's local port; stop what is listening there, then try again"
+            .into(),
+    )
 }
 
 /// Where the database is knocked for.
@@ -304,6 +378,7 @@ mod tests {
     use crate::app::connections::SaveConnectionInput;
     use crate::app::tests::app;
     use crate::db::connection::DriverConfig;
+    use crate::drivers::postgres::testing;
 
     async fn connection_running(command: Option<&str>) -> (App, String) {
         let app = app().await;
@@ -798,6 +873,146 @@ mod tests {
         app.run_command(&agents).await.unwrap();
         app.run_command(&last).await.unwrap();
         assert_eq!(app.running_commands().len(), 2);
+        app.stop_all_commands();
+    }
+
+    /// Carries what reaches `port` to the PostgreSQL the tests share, as a
+    /// tunnel would, once `coming_up` has run.
+    fn tunnel_once(
+        port: tokio::net::TcpListener,
+        coming_up: impl FnOnce() + Send + 'static,
+    ) -> tokio::task::JoinHandle<()> {
+        let DriverConfig::Postgres { host, port: to, .. } = testing::config().0 else {
+            unreachable!("the shared database is a PostgreSQL");
+        };
+        tokio::spawn(async move {
+            let (mut near, _) = port.accept().await.unwrap();
+            coming_up();
+            let mut far = TcpStream::connect((host, to)).await.unwrap();
+            let _ = tokio::io::copy_bidirectional(&mut near, &mut far).await;
+        })
+    }
+
+    /// Like `open_to_agents`, but what is behind the port is the PostgreSQL the
+    /// tests share.
+    async fn behind_a_tunnel(app: &App, port: u16, command: &str) -> String {
+        let (config, password) = testing::config();
+        let DriverConfig::Postgres {
+            database, username, ..
+        } = config
+        else {
+            unreachable!("the shared database is a PostgreSQL");
+        };
+        app.save_connection(SaveConnectionInput {
+            id: None,
+            label: "Shop".into(),
+            config: DriverConfig::Postgres {
+                host: "127.0.0.1".into(),
+                port,
+                database,
+                username,
+            },
+            secret: Some(password),
+            command: Some(command.into()),
+            command_while_selected: false,
+            production: false,
+            open_to_agents: true,
+            agent_scan_limit: None,
+            time_zone: None,
+        })
+        .await
+        .unwrap()
+    }
+
+    /// Stands in for `ssh -f` run for an agent: it ends well and its tunnel
+    /// stays.
+    async fn leave_for_agent(app: &App, id: &str, port: u16) {
+        let mut exits = app.command_exits();
+        app.start(id, "true", Some(port), true).unwrap();
+        assert_eq!(exits.recv().await.unwrap().code, Some(0));
+    }
+
+    fn refused_the_port<T: std::fmt::Debug>(outcome: Result<T, AppError>) {
+        match outcome {
+            Err(AppError::Conflict(why)) => assert!(why.contains("local port"), "{why}"),
+            other => panic!("it went through another connection's tunnel: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_reader_is_kept_from_a_tunnel_opened_since_they_were_let_through() {
+        let app = app().await;
+        let port = free_port().await;
+        let agents = open_to_agents(&app, port, "sleep 120", false).await;
+        let readers = open_to_agents(&app, port, "sleep 121", false).await;
+        let session = app.session(&readers).await.unwrap();
+
+        app.start(&agents, "sleep 120", Some(port), true).unwrap();
+
+        refused_the_port(session.test().await);
+        app.stop_all_commands();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn nobody_runs_a_statement_through_a_tunnel_opened_while_they_connected() {
+        if testing::session_or_skip().await.is_none() {
+            return;
+        }
+        // The reader is kept from an agent's tunnel, and an agent from anyone's.
+        for (whose, for_agent) in [
+            (Whose::Reader, true),
+            (Whose::Agent, true),
+            (Whose::Agent, false),
+        ] {
+            let app = Arc::new(app().await);
+            let listener = listen(0).await;
+            let port = listener.local_addr().unwrap().port();
+            let other = behind_a_tunnel(&app, port, "sleep 120").await;
+            let id = behind_a_tunnel(&app, port, "sleep 121").await;
+            let session = app
+                .sessions
+                .get(&id, whose, &app.pool, app.secrets.as_ref(), |record| {
+                    app.port_gate(record, whose)
+                })
+                .await
+                .unwrap();
+            let tunnel = tunnel_once(listener, {
+                let app = Arc::clone(&app);
+                move || {
+                    app.start(&other, "sleep 120", Some(port), for_agent)
+                        .unwrap();
+                }
+            });
+
+            let outcome = session
+                .execute("SELECT 1", 1, &tokio_util::sync::CancellationToken::new())
+                .await;
+
+            app.stop_all_commands();
+            tunnel.abort();
+            refused_the_port(outcome);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_reader_is_kept_from_what_an_agent_s_command_left_on_the_port() {
+        let app = app().await;
+        let database = listen(0).await;
+        let port = database.local_addr().unwrap().port();
+        let agents = open_to_agents(&app, port, "true", false).await;
+        let readers = open_to_agents(&app, port, "sleep 121", false).await;
+        leave_for_agent(&app, &agents, port).await;
+
+        refused_the_port(app.session(&readers).await.map(|_| ()));
+        // Their command could not take the port either.
+        refused_the_port(app.run_command(&readers).await);
+        assert!(app.running_commands().is_empty());
+        app.session(&agents).await.unwrap();
+
+        // Whoever stops what was left has the port back.
+        drop(database);
+        app.session(&readers).await.unwrap();
+        app.run_command(&readers).await.unwrap();
         app.stop_all_commands();
     }
 
