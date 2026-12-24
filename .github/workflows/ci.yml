@@ -138,6 +138,14 @@ jobs:
           name: rust-coverage
           path: src-tauri/coverage/
 
+  # Verus brings its own compiler and needs nothing the app is built with.
+  proofs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - run: scripts/verify.sh
+
   # One comment that later runs rewrite, rather than one per push.
   coverage:
     needs: [frontend, rust]

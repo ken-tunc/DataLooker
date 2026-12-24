@@ -123,6 +123,7 @@ vp check                              # format, lint, type check
 vp test --run                         # frontend
 docker compose up -d --wait           # PostgreSQL for the live tests
 cd src-tauri && cargo test            # backend
+../scripts/verify.sh                  # proofs, with a Verus it fetches
 ```
 
 Tests that need a PostgreSQL skip themselves when none is listening. The BigQuery ones

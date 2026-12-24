@@ -1,22 +1,17 @@
-//! The `@name` blanks of a template: where they are, and how a value is written
-//! into one. A value becomes a literal in the text rather than a bound
-//! parameter, so that the statement in the editor and the log is the one that
-//! ran, and so that a blank can stand for a table's name.
+//! The `@name` blanks of a template, and what is wrong with a value for one.
+//! `sql_text` finds them and writes the values in. A value becomes a literal in
+//! the text rather than a bound parameter, so that the statement in the editor
+//! and the log is the one that ran, and so that a blank can stand for a table's
+//! name.
 
 use std::collections::BTreeMap;
-use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::db::connection::DriverConfig;
-
-/// The drivers quote differently, so they disagree on what is a blank.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Dialect {
-    Postgres,
-    BigQuery,
-}
+pub use crate::sql_text::Dialect;
+use crate::sql_text::{self, is_number, Value};
 
 impl From<&DriverConfig> for Dialect {
     fn from(config: &DriverConfig) -> Self {
@@ -59,18 +54,13 @@ pub struct Filled {
     pub invalid: BTreeMap<String, String>,
 }
 
-/// `at` starts at the `@`.
-struct Blank<'a> {
-    name: &'a str,
-    at: Range<usize>,
-}
-
 /// Each blank once, in the order the statement first uses it.
 pub fn names(sql: &str, dialect: Dialect) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    for blank in blanks(sql, dialect) {
-        if !names.iter().any(|name| name == blank.name) {
-            names.push(blank.name.to_string());
+    for blank in uses(sql, dialect) {
+        let name = &blank[1..];
+        if !names.iter().any(|known| known == name) {
+            names.push(name.to_string());
         }
     }
     names
@@ -78,208 +68,46 @@ pub fn names(sql: &str, dialect: Dialect) -> Vec<String> {
 
 /// A blank with no value is left as it was, and said to be invalid.
 pub fn fill(sql: &str, dialect: Dialect, values: &Values) -> Filled {
-    let mut out = String::with_capacity(sql.len());
     let mut invalid = BTreeMap::new();
-    let mut from = 0;
-    for blank in blanks(sql, dialect) {
-        let Some(value) = values.get(blank.name) else {
-            invalid.insert(blank.name.to_string(), "No value given".to_string());
-            continue;
-        };
-        if let Some(complaint) = complaint(value) {
-            invalid.insert(blank.name.to_string(), complaint.to_string());
+    let mut written = Vec::new();
+    for blank in uses(sql, dialect) {
+        let name = &blank[1..];
+        let value = values.get(name);
+        if let Some(complaint) = value.map_or(Some("No value given"), complaint) {
+            invalid.insert(name.to_string(), complaint.to_string());
         }
-        out.push_str(&sql[from..blank.at.start]);
-        out.push_str(&written(value, dialect));
-        from = blank.at.end;
+        written.push(value.map_or(Value::Raw(blank.as_bytes()), as_written));
     }
-    out.push_str(&sql[from..]);
-    Filled { sql: out, invalid }
+    Filled {
+        sql: sql_text::string(sql_text::fill(sql.as_bytes(), dialect, &written)),
+        invalid,
+    }
+}
+
+/// Every `@name` in turn.
+fn uses(sql: &str, dialect: Dialect) -> impl Iterator<Item = &str> {
+    sql_text::blanks(sql.as_bytes(), dialect)
+        .into_iter()
+        .map(|(from, to)| &sql[from..to])
 }
 
 fn complaint(value: &BlankValue) -> Option<&'static str> {
     match value.kind {
-        ValueType::Number if !is_number(value.text.trim()) => Some("Not a number"),
+        ValueType::Number if !is_number(value.text.trim().as_bytes()) => Some("Not a number"),
         ValueType::Raw if value.text.trim().is_empty() => Some("Write the SQL to put here"),
         _ => None,
     }
 }
 
-/// As SQL writes one: `-1.5e3`, `.5`, `5.`.
-fn is_number(text: &str) -> bool {
-    fn digits(text: &str) -> bool {
-        text.bytes().all(|b| b.is_ascii_digit())
-    }
-    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
-    let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
-        Some((mantissa, exponent)) => (mantissa, Some(exponent)),
-        None => (unsigned, None),
-    };
-    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    let exponent = exponent.map(|e| e.strip_prefix(['+', '-']).unwrap_or(e));
-
-    digits(whole)
-        && digits(fraction)
-        && !(whole.is_empty() && fraction.is_empty())
-        && exponent.is_none_or(|e| !e.is_empty() && digits(e))
-}
-
-fn written(value: &BlankValue, dialect: Dialect) -> String {
+fn as_written(value: &BlankValue) -> Value<'_> {
     match value.kind {
-        ValueType::Text => literal(&value.text, dialect),
-        ValueType::Number => {
-            let number = value.text.trim();
-            // Written after a minus, `-5` would start a `--` comment.
-            if number.starts_with(['+', '-']) {
-                format!("({number})")
-            } else {
-                number.to_string()
-            }
-        }
-        ValueType::Boolean if value.text == "false" => "FALSE".to_string(),
-        ValueType::Boolean => "TRUE".to_string(),
-        ValueType::Null => "NULL".to_string(),
-        ValueType::Raw => value.text.clone(),
+        ValueType::Text => Value::Text(value.text.as_bytes()),
+        ValueType::Number => Value::Number(value.text.trim().as_bytes()),
+        ValueType::Boolean if value.text == "false" => Value::False,
+        ValueType::Boolean => Value::True,
+        ValueType::Null => Value::Null,
+        ValueType::Raw => Value::Raw(value.text.as_bytes()),
     }
-}
-
-/// PostgreSQL's literal assumes `standard_conforming_strings`, on by default
-/// since 9.1, under which a backslash is itself. A GoogleSQL literal cannot
-/// hold a line break as written.
-fn literal(text: &str, dialect: Dialect) -> String {
-    let escaped = match dialect {
-        Dialect::Postgres => text.replace('\'', "''"),
-        Dialect::BigQuery => text
-            .replace('\\', "\\\\")
-            .replace('\'', "\\'")
-            .replace('\n', "\\n")
-            .replace('\r', "\\r"),
-    };
-    format!("'{escaped}'")
-}
-
-/// Skips an `@` inside a string, a quoted name or a comment. PostgreSQL doubles
-/// a quote and has dollar quotes; GoogleSQL escapes with a backslash and has `#`
-/// comments and triple-quoted strings, and there `@@name` is a system variable.
-///
-/// Works on bytes: all it looks for is ASCII, which is never part of a longer
-/// character, so every offset it slices at is a character's edge.
-fn blanks(sql: &str, dialect: Dialect) -> Vec<Blank<'_>> {
-    let big_query = dialect == Dialect::BigQuery;
-    let bytes = sql.as_bytes();
-    let mut found = Vec::new();
-    let mut at = 0;
-
-    while at < bytes.len() {
-        let rest = &bytes[at..];
-        let byte = bytes[at];
-        if big_query && (rest.starts_with(b"'''") || rest.starts_with(b"\"\"\"")) {
-            at = after_quote(bytes, at, &rest[..3], true);
-        } else if matches!(byte, b'\'' | b'"' | b'`') {
-            // A backquote is BigQuery's quoted name, and not PostgreSQL at all.
-            let backslashes = big_query || byte == b'`' || is_escape_string(bytes, at);
-            at = after_quote(bytes, at, &rest[..1], backslashes);
-        } else if let Some(tag) = dollar_tag(rest).filter(|_| !big_query) {
-            let body = at + tag.len();
-            at = find(bytes, body, tag).map_or(bytes.len(), |close| close + tag.len());
-        } else if rest.starts_with(b"--") || (big_query && byte == b'#') {
-            at = find(bytes, at, b"\n").map_or(bytes.len(), |newline| newline + 1);
-        } else if rest.starts_with(b"/*") {
-            at = after_comment(bytes, at);
-        } else if byte == b'@' {
-            let system = rest.get(1) == Some(&b'@');
-            let start = at + if system { 2 } else { 1 };
-            let end = start + name_length(&bytes[start..]);
-            if !system && end > start {
-                found.push(Blank {
-                    name: &sql[start..end],
-                    at: at..end,
-                });
-            }
-            at = end;
-        } else if is_word(byte) {
-            // A word as a whole, so the `$` of `a$b` does not open a dollar quote.
-            at += rest.iter().take_while(|b| is_word(**b)).count();
-        } else {
-            at += 1;
-        }
-    }
-    found
-}
-
-/// Past the quote that closes the one at `at`, or the end of an unclosed one.
-fn after_quote(bytes: &[u8], at: usize, quote: &[u8], backslashes: bool) -> usize {
-    let mut next = at + quote.len();
-    while next < bytes.len() {
-        if backslashes && bytes[next] == b'\\' {
-            next += 2;
-        } else if bytes[next..].starts_with(quote) {
-            // Doubled, it is a quote inside rather than the end.
-            if backslashes || !bytes[next + 1..].starts_with(quote) {
-                return next + quote.len();
-            }
-            next += 2;
-        } else {
-            next += 1;
-        }
-    }
-    bytes.len()
-}
-
-/// PostgreSQL nests them; GoogleSQL has no reason to write one inside another.
-fn after_comment(bytes: &[u8], mut at: usize) -> usize {
-    let mut depth = 0;
-    while at < bytes.len() {
-        if bytes[at..].starts_with(b"/*") {
-            depth += 1;
-            at += 2;
-        } else if bytes[at..].starts_with(b"*/") {
-            depth -= 1;
-            at += 2;
-            if depth == 0 {
-                return at;
-            }
-        } else {
-            at += 1;
-        }
-    }
-    bytes.len()
-}
-
-/// PostgreSQL's `E'…'`, whose backslashes escape; `name'…'` is no such thing.
-fn is_escape_string(bytes: &[u8], quote: usize) -> bool {
-    bytes[quote] == b'\''
-        && quote >= 1
-        && matches!(bytes[quote - 1], b'E' | b'e')
-        && !(quote >= 2 && is_word(bytes[quote - 2]))
-}
-
-/// A dollar quote's opening tag, `$$` or `$tag$`, if `rest` starts with one.
-fn dollar_tag(rest: &[u8]) -> Option<&[u8]> {
-    let after = rest.strip_prefix(b"$")?;
-    let length = name_length(after);
-    (after.get(length) == Some(&b'$')).then(|| &rest[..length + 2])
-}
-
-fn name_length(bytes: &[u8]) -> usize {
-    if bytes.first().is_none_or(u8::is_ascii_digit) {
-        return 0;
-    }
-    bytes
-        .iter()
-        .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
-        .count()
-}
-
-fn is_word(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$')
-}
-
-fn find(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
-    bytes[from..]
-        .windows(needle.len())
-        .position(|window| window == needle)
-        .map(|found| from + found)
 }
 
 #[cfg(test)]
@@ -324,6 +152,7 @@ mod tests {
     #[test]
     fn reads_a_backslash_as_an_escape_in_postgresql_s_e_strings_only() {
         assert_eq!(names(r"SELECT E'it\'s @a', e'\' @b', @c", Postgres), ["c"]);
+        assert_eq!(names(r"SELECT E'it''s \' @a', @b", Postgres), ["b"]);
         // A name ending in e is not the prefix.
         assert_eq!(names(r"SELECT name'a\', @b", Postgres), ["b"]);
     }
@@ -335,6 +164,7 @@ mod tests {
             ["d"]
         );
         assert_eq!(names("SELECT a$b, @c, $1", Postgres), ["c"]);
+        assert_eq!(names("SELECT é$a$, @b, $é$ @c $é$", Postgres), ["b"]);
     }
 
     #[test]
@@ -350,6 +180,9 @@ mod tests {
         );
         assert_eq!(names("# @a\nSELECT @b", BigQuery), ["b"]);
         assert_eq!(names("# @a\nSELECT @b", Postgres), ["a", "b"]);
+        // GoogleSQL does not nest them.
+        assert_eq!(names("/* /* */ @a", BigQuery), ["a"]);
+        assert_eq!(names("-- @a\r@b", Postgres), ["b"]);
     }
 
     #[test]
@@ -399,7 +232,7 @@ mod tests {
     #[test]
     fn quotes_text_the_way_each_driver_reads_it_back() {
         let text = [("v", ValueType::Text, "it's C:\\\nnext")];
-        assert_eq!(filled("@v", Postgres, &text).sql, "'it''s C:\\\nnext'");
+        assert_eq!(filled("@v", Postgres, &text).sql, "E'it''s C:\\\\\nnext'");
         assert_eq!(filled("@v", BigQuery, &text).sql, r"'it\'s C:\\\nnext'");
     }
 
@@ -408,6 +241,26 @@ mod tests {
         // `base--5` would be `base` and a comment.
         let filled = filled("base-@d", Postgres, &[("d", ValueType::Number, "-5")]);
         assert_eq!(filled.sql, "base-(-5)");
+    }
+
+    #[test]
+    fn a_value_does_not_run_into_what_it_is_written_against() {
+        let text = |sql, dialect, value| filled(sql, dialect, &[("v", ValueType::Text, value)]).sql;
+        // An `E` against the literal would change how it is read.
+        assert_eq!(text("SELECT E@v", Postgres, "a"), "SELECT E 'a'");
+        // Three quotes together would open a string nothing closes.
+        assert_eq!(text("SELECT @v'b'", BigQuery, ""), "SELECT '' 'b'");
+        assert_eq!(text("x IN (@v)", Postgres, "a"), "x IN ('a')");
+
+        let number = [("n", ValueType::Number, "5")];
+        assert_eq!(filled("LIMIT@n", Postgres, &number).sql, "LIMIT 5");
+        assert_eq!(filled("a.@n", Postgres, &number).sql, "a. 5");
+        // SQL may be half of a name.
+        let raw = [("d", ValueType::Raw, "shop")];
+        assert_eq!(
+            filled("FROM @d.users", BigQuery, &raw).sql,
+            "FROM shop.users"
+        );
     }
 
     #[test]
@@ -443,10 +296,10 @@ mod tests {
     #[test]
     fn takes_a_number_as_sql_writes_one() {
         for number in ["-1.5e3", ".5", "5.", "+7", "1E-9"] {
-            assert!(is_number(number), "{number}");
+            assert!(is_number(number.as_bytes()), "{number}");
         }
         for other in ["", "12abc", ".", "-", "1e", "1e+", "1.2.3", "--1", "1 2"] {
-            assert!(!is_number(other), "{other}");
+            assert!(!is_number(other.as_bytes()), "{other}");
         }
     }
 }

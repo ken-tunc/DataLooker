@@ -6,6 +6,7 @@
 
 use crate::drivers::bigquery::Planned;
 use crate::drivers::{Hazard, Risk};
+use crate::sql_text::{after_comment, after_quoted, Dialect};
 
 /// Whether anything in `sql` reads as easy to regret, before BigQuery is
 /// asked: most statements do not, and need not wait for a dry run.
@@ -151,8 +152,10 @@ fn tokens(sql: &str) -> impl Iterator<Item = Token> + '_ {
                         semicolon: true,
                     });
                 }
-                b'-' | b'#' | b'/' => at = comment(bytes, at).unwrap_or(at + 1),
-                quote @ (b'\'' | b'"' | b'`') => at = quoted(bytes, at, quote),
+                b'-' | b'#' | b'/' => {
+                    at = after_comment(bytes, at, Dialect::BigQuery).unwrap_or(at + 1)
+                }
+                b'\'' | b'"' | b'`' => at = after_quoted(bytes, at, Dialect::BigQuery),
                 byte if byte.is_ascii_alphabetic() || byte == b'_' => {
                     while at < bytes.len()
                         && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_')
@@ -182,45 +185,6 @@ fn tokens(sql: &str) -> impl Iterator<Item = Token> + '_ {
         }
         None
     })
-}
-
-/// Past the comment opening at `from`, if one does.
-pub(super) fn comment(bytes: &[u8], from: usize) -> Option<usize> {
-    match (bytes[from], bytes.get(from + 1)) {
-        (b'#', _) | (b'-', Some(b'-')) => Some(line_end(bytes, from)),
-        (b'/', Some(b'*')) => Some(find(bytes, from + 2, b"*/").map_or(bytes.len(), |end| end + 2)),
-        _ => None,
-    }
-}
-
-fn line_end(bytes: &[u8], from: usize) -> usize {
-    find(bytes, from, b"\n").unwrap_or(bytes.len())
-}
-
-fn find(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
-    bytes
-        .get(from..)?
-        .windows(needle.len())
-        .position(|window| window == needle)
-        .map(|at| from + at)
-}
-
-/// Past the literal or name opening at `from`, triple-quoted or not. An
-/// unterminated one runs to the end, as BigQuery would refuse it anyway.
-pub(super) fn quoted(bytes: &[u8], from: usize, quote: u8) -> usize {
-    let triple = [quote; 3];
-    if quote != b'`' && bytes[from..].starts_with(&triple) {
-        return find(bytes, from + 3, &triple).map_or(bytes.len(), |end| end + 3);
-    }
-    let mut at = from + 1;
-    while at < bytes.len() {
-        match bytes[at] {
-            b'\\' => at += 2,
-            byte if byte == quote => return at + 1,
-            _ => at += 1,
-        }
-    }
-    bytes.len()
 }
 
 #[cfg(test)]

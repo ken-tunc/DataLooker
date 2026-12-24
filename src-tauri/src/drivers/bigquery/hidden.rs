@@ -11,10 +11,10 @@
 use std::ops::Range;
 
 use super::api::{Plan, TableReference};
-use super::risks::{comment, quoted};
 use crate::db::limits::HiddenColumn;
 use crate::drivers::Column;
 use crate::error::AppError;
+use crate::sql_text::{after_comment, after_quoted, quote_name, Dialect};
 
 /// BigQuery lists no more tables than this of a statement that reads more.
 const LISTED: usize = 50;
@@ -115,7 +115,7 @@ impl Covered {
 }
 
 pub fn quote(name: &str) -> String {
-    format!("`{}`", name.replace('\\', "\\\\").replace('`', "\\`"))
+    quote_name(name, Dialect::BigQuery)
 }
 
 pub struct Rewritten<'a> {
@@ -411,7 +411,7 @@ fn tokens(sql: &str) -> Vec<(Token, Range<usize>)> {
     let mut found = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
-        if let Some(end) = comment(bytes, at) {
+        if let Some(end) = after_comment(bytes, at, Dialect::BigQuery) {
             at = end;
             continue;
         }
@@ -422,15 +422,15 @@ fn tokens(sql: &str) -> Vec<(Token, Range<usize>)> {
                 continue;
             }
             b'`' => {
-                at = quoted(bytes, at, b'`');
+                at = after_quoted(bytes, at, Dialect::BigQuery);
                 let inside = sql.get(start + 1..at.saturating_sub(1)).unwrap_or_default();
                 Token::Name {
                     parts: inside.split('.').map(str::to_string).collect(),
                     quoted: true,
                 }
             }
-            quote @ (b'\'' | b'"') => {
-                at = quoted(bytes, at, quote);
+            b'\'' | b'"' => {
+                at = after_quoted(bytes, at, Dialect::BigQuery);
                 Token::Other
             }
             b'.' => {

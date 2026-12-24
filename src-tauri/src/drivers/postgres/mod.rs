@@ -31,6 +31,7 @@ use crate::drivers::{
     TableDefinition, TableKeys, TablePage, TableShape, TransactionState, Trial,
 };
 use crate::error::AppError;
+use crate::sql_text::{quote_name, Dialect};
 
 /// Bounds opening a connection, and the whole of `test`, against a server that
 /// accepts and then stalls.
@@ -433,7 +434,7 @@ pub fn select_all(schema: &str, table: &str) -> String {
 }
 
 fn quote(identifier: &str) -> String {
-    format!("\"{}\"", identifier.replace('"', "\"\""))
+    quote_name(identifier, Dialect::Postgres)
 }
 
 /// What only a PostgreSQL can say; see `testing` for which one, and when it is skipped.
