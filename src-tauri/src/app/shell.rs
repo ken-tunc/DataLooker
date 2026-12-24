@@ -380,7 +380,7 @@ fn local_port(config: &DriverConfig) -> Option<u16> {
 mod tests {
     use super::*;
     use crate::app::connections::SaveConnectionInput;
-    use crate::app::tests::app;
+    use crate::app::tests::{app, shop};
     use crate::db::connection::DriverConfig;
     use crate::drivers::postgres::testing;
 
@@ -388,7 +388,6 @@ mod tests {
         let app = app().await;
         let id = app
             .save_connection(SaveConnectionInput {
-                id: None,
                 label: "Local".into(),
                 config: DriverConfig::Postgres {
                     host: "localhost".into(),
@@ -398,11 +397,8 @@ mod tests {
                 },
                 secret: Some("hunter2".into()),
                 command: command.map(str::to_string),
-                command_while_selected: false,
-                production: false,
                 open_to_agents: false,
-                agent_scan_limit: None,
-                time_zone: None,
+                ..shop()
             })
             .await
             .unwrap();
@@ -489,11 +485,8 @@ mod tests {
             },
             secret: None,
             command: command.map(str::to_string),
-            command_while_selected: false,
-            production: false,
             open_to_agents: false,
-            agent_scan_limit: None,
-            time_zone: None,
+            ..shop()
         };
 
         // Renaming it, or changing what it would run next time, leaves it up.
@@ -543,21 +536,15 @@ mod tests {
     /// Saves a connection open to agents whose database is on `port` here.
     async fn open_to_agents(app: &App, port: u16, command: &str, production: bool) -> String {
         app.save_connection(SaveConnectionInput {
-            id: None,
-            label: "Shop".into(),
             config: DriverConfig::Postgres {
                 host: "127.0.0.1".into(),
                 port,
                 database: "shop".into(),
                 username: "reader".into(),
             },
-            secret: Some("opensesame".into()),
             command: Some(command.into()),
-            command_while_selected: false,
             production,
-            open_to_agents: true,
-            agent_scan_limit: None,
-            time_zone: None,
+            ..shop()
         })
         .await
         .unwrap()
@@ -785,7 +772,6 @@ mod tests {
         let id = open_to_agents(&app, port, "sleep 120", false).await;
         let marked = || SaveConnectionInput {
             id: Some(id.clone()),
-            label: "Shop".into(),
             config: DriverConfig::Postgres {
                 host: "127.0.0.1".into(),
                 port,
@@ -794,11 +780,8 @@ mod tests {
             },
             secret: None,
             command: Some("sleep 120".into()),
-            command_while_selected: false,
             production: true,
-            open_to_agents: true,
-            agent_scan_limit: None,
-            time_zone: None,
+            ..shop()
         };
 
         app.run_command(&id).await.unwrap();
@@ -820,21 +803,14 @@ mod tests {
         let socket = dir.join(".s.PGSQL.5432");
         let id = app
             .save_connection(SaveConnectionInput {
-                id: None,
-                label: "Shop".into(),
                 config: DriverConfig::Postgres {
                     host: dir.to_str().unwrap().into(),
                     port: 5432,
                     database: "shop".into(),
                     username: "reader".into(),
                 },
-                secret: Some("opensesame".into()),
                 command: Some("sleep 120".into()),
-                command_while_selected: false,
-                production: false,
-                open_to_agents: true,
-                agent_scan_limit: None,
-                time_zone: None,
+                ..shop()
             })
             .await
             .unwrap();
@@ -908,8 +884,6 @@ mod tests {
             unreachable!("the shared database is a PostgreSQL");
         };
         app.save_connection(SaveConnectionInput {
-            id: None,
-            label: "Shop".into(),
             config: DriverConfig::Postgres {
                 host: "127.0.0.1".into(),
                 port,
@@ -918,11 +892,7 @@ mod tests {
             },
             secret: Some(password),
             command: Some(command.into()),
-            command_while_selected: false,
-            production: false,
-            open_to_agents: true,
-            agent_scan_limit: None,
-            time_zone: None,
+            ..shop()
         })
         .await
         .unwrap()
