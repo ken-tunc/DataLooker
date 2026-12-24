@@ -36,8 +36,9 @@ jobs:
       # `vp check` covers format, lint and type check.
       - run: vp check
 
-      # The runner has no Chromium; `--with-deps` adds its libraries.
-      - run: vp exec playwright install --with-deps chromium
+      # The runner's image carries the libraries Chromium needs, and apt takes
+      # longer than the browser. The tests are headless, so the shell will do.
+      - run: vp exec playwright install --only-shell chromium
 
       - run: vp test --run --coverage
 
@@ -86,6 +87,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: src-tauri
+          # What building `sqls` downloads and compiles, which is done twice: the
+          # step below and the test that installs one.
+          cache-directories: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
 
       - run: cargo fmt --check
 
@@ -140,14 +146,20 @@ jobs:
 
   # What the tests would not notice breaking, on the lines a pull request
   # changes. It informs and never fails for what it finds: whether a survivor
-  # matters is a person's to say. A large change is cut off part-way.
+  # matters is a person's to say. A large change is cut off part-way; the backend
+  # is split, since each of its mutants is a build.
   mutants:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        half: [frontend, backend]
+        include:
+          - { half: frontend }
+          - { half: backend, shard: 0/4 }
+          - { half: backend, shard: 1/4 }
+          - { half: backend, shard: 2/4 }
+          - { half: backend, shard: 3/4 }
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -183,21 +195,24 @@ jobs:
         if: matrix.half == 'backend'
         run: docker compose up -d --wait
 
-      # In place spares a copy its build. The order is shuffled so that a run
-      # cut off has looked everywhere.
+      # In place spares a copy its build. The mutants are dealt out in turn and
+      # their order shuffled, so that a run cut off has looked everywhere.
       - name: Break the changed lines
         env:
           HALF: ${{ matrix.half }}
-          OPTIONS: ${{ matrix.half == 'backend' && '--in-place --shuffle --no-times' || '' }}
+          OPTIONS: ${{ matrix.half == 'backend' && format('--in-place --shuffle --no-times --sharding round-robin --shard {0}', matrix.shard) || '' }}
+          # A backend shard spends two and a half minutes on the unbroken build.
+          LIMIT: ${{ matrix.half == 'backend' && '10' || '25' }}
+          SHARD: ${{ matrix.shard }}
         # For `pipefail`.
         shell: bash
         run: |
           code=0
           # shellcheck disable=SC2086
-          timeout 25m scripts/mutants.sh "$HALF" $OPTIONS 2>&1 | tee mutants.txt || code=$?
+          timeout "${LIMIT}m" scripts/mutants.sh "$HALF" $OPTIONS 2>&1 | tee mutants.txt || code=$?
           {
-            echo "## Changes no $HALF test noticed"
-            [ "$code" -ne 124 ] || echo 'Cut off after 25 minutes.'
+            echo "## Changes no $HALF test noticed${SHARD:+ ($SHARD)}"
+            [ "$code" -ne 124 ] || echo "Cut off after $LIMIT minutes."
             echo '```'
             tail -c 500000 mutants.txt
             echo '```'
