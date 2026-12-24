@@ -226,20 +226,11 @@ pub async fn tree(conn: &mut PgConnection) -> Result<SchemaTree, sqlx::Error> {
         .enumerate()
         .map(|(at, schema)| (schema.name.clone(), at))
         .collect();
-    let mut rows = sqlx::query(ROUTINES).fetch(&mut *conn);
-    while let Some(row) = rows.try_next().await? {
-        let schema_name: String = row.try_get("schema_name")?;
-        let Some(&at) = at.get(&schema_name) else {
-            continue;
-        };
-        schemas[at].routines.push(Routine {
-            name: row.try_get("name")?,
-            kind: routine_kind(row.try_get::<i8, _>("kind")? as u8 as char),
-            arguments: row.try_get("arguments")?,
-            comment: row.try_get("comment")?,
-        });
+    for (schema_name, routine) in routines(&mut *conn).await? {
+        if let Some(&at) = at.get(&schema_name) {
+            schemas[at].routines.push(routine);
+        }
     }
-    drop(rows);
 
     for row in &sequence_rows(&mut *conn).await? {
         let Some(&at) = at.get(&row.try_get::<String, _>("schema_name")?) else {
@@ -272,6 +263,28 @@ pub async fn tree(conn: &mut PgConnection) -> Result<SchemaTree, sqlx::Error> {
     Ok(SchemaTree { schemas })
 }
 
+/// Each with the schema it is in. One dropped after the catalog listed it is
+/// left out: PostgreSQL looks its arguments up as they are now, and has none.
+async fn routines(conn: &mut PgConnection) -> Result<Vec<(String, Routine)>, sqlx::Error> {
+    let mut found = Vec::new();
+    let mut rows = sqlx::query(ROUTINES).fetch(conn);
+    while let Some(row) = rows.try_next().await? {
+        let Some(arguments) = row.try_get("arguments")? else {
+            continue;
+        };
+        found.push((
+            row.try_get("schema_name")?,
+            Routine {
+                name: row.try_get("name")?,
+                kind: routine_kind(row.try_get::<i8, _>("kind")? as u8 as char),
+                arguments,
+                comment: row.try_get("comment")?,
+            },
+        ));
+    }
+    Ok(found)
+}
+
 /// `None` when no routine of that name takes those arguments.
 pub async fn routine_definition(
     conn: &mut PgConnection,
@@ -297,20 +310,24 @@ pub async fn indexes(
         .bind(table)
         .fetch_all(conn)
         .await?;
-    rows.iter()
-        .map(|row| {
-            Ok(Index {
-                name: row.try_get("name")?,
-                method: row.try_get("method")?,
-                keys: row.try_get("keys")?,
-                condition: row.try_get("condition")?,
-                valid: row.try_get("is_valid")?,
-                unique: row.try_get("is_unique")?,
-                primary: row.try_get("is_primary")?,
-                bytes: row.try_get::<i64, _>("bytes")?.max(0) as u64,
-            })
-        })
-        .collect()
+    let mut found = Vec::new();
+    for row in &rows {
+        // Dropped after the catalog listed it, it has no size.
+        let Some(bytes) = row.try_get::<Option<i64>, _>("bytes")? else {
+            continue;
+        };
+        found.push(Index {
+            name: row.try_get("name")?,
+            method: row.try_get("method")?,
+            keys: row.try_get("keys")?,
+            condition: row.try_get("condition")?,
+            valid: row.try_get("is_valid")?,
+            unique: row.try_get("is_unique")?,
+            primary: row.try_get("is_primary")?,
+            bytes: bytes.max(0) as u64,
+        });
+    }
+    Ok(found)
 }
 
 pub async fn columns(
@@ -832,20 +849,9 @@ mod live {
             .unwrap();
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_sequence_dropped_after_it_was_listed_is_recognized_as_gone() {
-        let Some(session) = session_or_skip().await else {
-            return;
-        };
-        for statement in [
-            "DROP SCHEMA IF EXISTS tree_vanished CASCADE",
-            "CREATE SCHEMA tree_vanished",
-            "CREATE SEQUENCE tree_vanished.tickets",
-        ] {
-            run(&session, statement).await.unwrap();
-        }
-        // A snapshot taken before the drop still lists the sequence, as a
-        // catalog read racing a drop does.
+    /// A connection whose snapshot is of now, so that it goes on listing what
+    /// is dropped next, as a catalog read racing a drop does.
+    async fn before_a_drop() -> sqlx::PgConnection {
         let options = sqlx::postgres::PgConnectOptions::new()
             .host(&var("DATALOOKER_TEST_PG_HOST", "localhost"))
             .port(var("DATALOOKER_TEST_PG_PORT", "55432").parse().unwrap())
@@ -861,6 +867,61 @@ mod live {
         ] {
             sqlx::query(statement).execute(&mut conn).await.unwrap();
         }
+        conn
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_routine_or_an_index_dropped_after_it_was_listed_is_left_out() {
+        let Some(session) = session_or_skip().await else {
+            return;
+        };
+        for statement in [
+            "DROP SCHEMA IF EXISTS tree_dropped CASCADE",
+            "CREATE SCHEMA tree_dropped",
+            "CREATE FUNCTION tree_dropped.kept(a int) RETURNS int LANGUAGE sql AS 'SELECT 1'",
+            "CREATE FUNCTION tree_dropped.gone(a int) RETURNS int LANGUAGE sql AS 'SELECT 1'",
+            "CREATE TABLE tree_dropped.people (id int, name text)",
+            "CREATE INDEX kept ON tree_dropped.people (id)",
+            "CREATE INDEX gone ON tree_dropped.people (name)",
+        ] {
+            run(&session, statement).await.unwrap();
+        }
+        let mut conn = before_a_drop().await;
+        run(&session, "DROP FUNCTION tree_dropped.gone(int)")
+            .await
+            .unwrap();
+        run(&session, "DROP INDEX tree_dropped.gone").await.unwrap();
+
+        let routines = super::routines(&mut conn).await;
+        let indexes = super::indexes(&mut conn, "tree_dropped", "people").await;
+        run(&session, "DROP SCHEMA tree_dropped CASCADE")
+            .await
+            .unwrap();
+
+        let routines: Vec<String> = routines
+            .unwrap()
+            .into_iter()
+            .filter(|(schema, _)| schema == "tree_dropped")
+            .map(|(_, routine)| routine.name)
+            .collect();
+        assert_eq!(routines, ["kept"]);
+        let indexes: Vec<String> = indexes.unwrap().into_iter().map(|i| i.name).collect();
+        assert_eq!(indexes, ["kept"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sequence_dropped_after_it_was_listed_is_recognized_as_gone() {
+        let Some(session) = session_or_skip().await else {
+            return;
+        };
+        for statement in [
+            "DROP SCHEMA IF EXISTS tree_vanished CASCADE",
+            "CREATE SCHEMA tree_vanished",
+            "CREATE SEQUENCE tree_vanished.tickets",
+        ] {
+            run(&session, statement).await.unwrap();
+        }
+        let mut conn = before_a_drop().await;
         run(&session, "DROP SCHEMA tree_vanished CASCADE")
             .await
             .unwrap();
