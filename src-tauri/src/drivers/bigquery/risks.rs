@@ -189,6 +189,8 @@ fn tokens(sql: &str) -> impl Iterator<Item = Token> + '_ {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     #[test]
@@ -287,6 +289,23 @@ mod tests {
     }
 
     #[test]
+    fn a_script_s_drop_asks_unless_an_alter_drops_what_holds_no_data() {
+        let asked = |sql: &str| {
+            said(risks(sql, &planned("SCRIPT", None), false))
+                .into_iter()
+                .map(|(_, hazard, _)| hazard)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(asked("BEGIN DROP TABLE a; END"), [Hazard::Drop]);
+        assert_eq!(asked("SELECT 1; ALTER TABLE a DROP CONSTRAINT c"), []);
+        assert_eq!(
+            asked("SELECT 1; ALTER TABLE a DROP COLUMN c"),
+            [Hazard::DropColumn]
+        );
+    }
+
+    #[test]
     fn sql_run_from_a_string_asks_since_it_cannot_be_read() {
         let dynamic = "EXECUTE IMMEDIATE 'DROP TABLE shop.users'";
 
@@ -357,6 +376,36 @@ mod tests {
         assert!(!suspect("SELECT 1 # DROP TABLE t"));
         assert!(!suspect("SELECT 1 /* DROP TABLE t */"));
         assert!(!suspect("SELECT drop_count FROM t"));
+        assert!(suspect(r"SELECT '''\''''; DROP TABLE t"));
+    }
+
+    proptest! {
+        #[test]
+        fn what_comes_before_a_drop_does_not_hide_it(
+            comment in "[^\r\n]*", end in "\r|\n|\r\n", text in any::<String>()
+        ) {
+            let text = text.replace('\\', "\\\\").replace('\'', "\\'").replace('\n', "\\n");
+            let inside = comment.replace("*/", "");
+            for before in [
+                format!("--{comment}{end}"),
+                format!("#{comment}{end}"),
+                format!("/*{inside} */"),
+                format!("SELECT '{text}';"),
+                format!("SELECT '''{text}''';"),
+            ] {
+                let found: Vec<Hazard> = statements(&format!("{before}DROP TABLE t"))
+                    .flat_map(|statement| hazards(&statement.words))
+                    .collect();
+                prop_assert_eq!(found, [Hazard::Drop], "{:?}", before);
+            }
+        }
+
+        #[test]
+        fn no_text_is_too_odd_to_read(sql in r#"(['"`\\;\-#/*\r\n é]|[a-zA-Z0-9]){0,20}"#) {
+            suspect(&sql);
+            script(&sql);
+            dynamic(&sql);
+        }
     }
 }
 

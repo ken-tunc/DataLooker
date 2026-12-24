@@ -306,6 +306,8 @@ mod tests {
         assert!(hazards("EXPLAIN DELETE FROM users").is_empty());
         assert!(hazards("EXPLAIN (ANALYZE false) DELETE FROM users").is_empty());
         assert!(hazards("EXPLAIN (ANALYZE off) DELETE FROM users").is_empty());
+        assert!(hazards("EXPLAIN (ANALYZE 0) DELETE FROM users").is_empty());
+        assert!(hazards("EXPLAIN (COSTS off, VERBOSE) DELETE FROM users").is_empty());
     }
 
     #[test]
@@ -401,7 +403,37 @@ mod tests {
             on_production("CREATE TABLE t (id int)"),
             one(Hazard::Write, &["t"])
         );
+        assert_eq!(
+            on_production("DELETE FROM users WHERE id = 1"),
+            one(Hazard::Write, &["users"])
+        );
+        assert_eq!(
+            on_production(
+                "MERGE INTO users USING staged ON users.id = staged.id \
+                 WHEN MATCHED THEN UPDATE SET name = staged.name"
+            ),
+            one(Hazard::Write, &["users"])
+        );
+        assert_eq!(
+            on_production("ALTER TABLE users ADD COLUMN age int"),
+            one(Hazard::Write, &["users"])
+        );
+        assert_eq!(
+            on_production("COPY users FROM STDIN"),
+            one(Hazard::Write, &["users"])
+        );
+        assert_eq!(
+            on_production(
+                "COPY (WITH gone AS (DELETE FROM old WHERE id = 1 RETURNING *) \
+                 SELECT * FROM gone) TO STDOUT"
+            ),
+            one(Hazard::Write, &["old"])
+        );
         assert_eq!(on_production("CALL refresh()"), one(Hazard::Write, &[]));
+        assert_eq!(
+            on_production("EXPLAIN ANALYZE SELECT * INTO copy FROM users"),
+            one(Hazard::Write, &["copy"])
+        );
         assert_eq!(
             on_production("EXPLAIN ANALYZE CREATE TABLE t AS SELECT 1"),
             one(Hazard::Write, &["t"])

@@ -215,6 +215,30 @@ if (import.meta.vitest) {
       expect(filterSuggestions("no", 2, false, columns, "postgres")?.whole).toBe(false);
     });
 
+    it("reads only up to the caret, and says where the word there starts", () => {
+      const at = (text: string, cursor: number) =>
+        filterSuggestions(text, cursor, false, columns, "postgres");
+      expect(at("id = 1 AND no = 'x", 13)).toMatchObject({ start: 11, whole: false });
+      expect(at("no", 2)?.start).toBe(0);
+      const numbered = [column("1st")];
+      expect(filterSuggestions("id = 1", 6, false, numbered, "postgres")).toBeNull();
+      // PostgreSQL's strings keep a backslash as it is, so this one has closed.
+      expect(at("name = '\\' AND no", 17)?.start).toBe(15);
+    });
+
+    it("knows a column written out in full, whatever its case", () => {
+      const more = [...columns, column("name_full")];
+      expect(filterSuggestions("NAME", 4, false, more, "postgres")?.whole).toBe(true);
+    });
+
+    it("quotes what either dialect reserves while the driver is not known", () => {
+      const insert = (name: string) =>
+        filterSuggestions("", 0, true, [column(name)], undefined)?.options[0]?.insert;
+      expect(insert("note")).toBe("note");
+      expect(insert("user")).toBe('"user"');
+      expect(insert("hash")).toBe('"hash"');
+    });
+
     it("offers nothing inside a string, a quoted name, a number or after a dot", () => {
       expect(labels("name = 'n")).toBeNull();
       expect(labels('"n')).toBeNull();
@@ -237,6 +261,7 @@ if (import.meta.vitest) {
       expect(insert("group", "bigquery")).toBe("`group`");
       expect(insert("Nickname", "bigquery")).toBe("Nickname");
       expect(insert("first name", "bigquery")).toBe("`first name`");
+      expect(insert("a`b\\c", "bigquery")).toBe("`a\\`b\\\\c`");
     });
   });
 }

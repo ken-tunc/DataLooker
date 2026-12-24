@@ -112,6 +112,12 @@ fn as_written(value: &BlankValue) -> Value<'_> {
 
 #[cfg(test)]
 mod tests {
+    use pg_query::protobuf::{a_const, Token};
+    use pg_query::NodeRef;
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+
     use super::*;
     use Dialect::{BigQuery, Postgres};
 
@@ -237,6 +243,23 @@ mod tests {
     }
 
     #[test]
+    fn writes_what_is_not_quoted_as_it_is_and_says_when_it_is_missing() {
+        let one = |kind, text| filled("SELECT @v", Postgres, &[("v", kind, text)]);
+
+        for (kind, text, sql) in [
+            (ValueType::Boolean, "true", "SELECT true"),
+            (ValueType::Boolean, "false", "SELECT false"),
+            (ValueType::Null, "", "SELECT NULL"),
+            (ValueType::Raw, "now()", "SELECT now()"),
+        ] {
+            let written = one(kind, text);
+            assert_eq!(written.sql.to_lowercase(), sql.to_lowercase());
+            assert!(written.invalid.is_empty());
+        }
+        assert_eq!(one(ValueType::Raw, " ").invalid.len(), 1);
+    }
+
+    #[test]
     fn keeps_a_signed_number_from_running_into_the_sign_before_it() {
         // `base--5` would be `base` and a comment.
         let filled = filled("base-@d", Postgres, &[("d", ValueType::Number, "-5")]);
@@ -300,6 +323,79 @@ mod tests {
         }
         for other in ["", "12abc", ".", "-", "1e", "1e+", "1.2.3", "--1", "1 2"] {
             assert!(!is_number(other.as_bytes()), "{other}");
+        }
+    }
+
+    /// Pieces that open, close or escape something, for statements no one
+    /// would think to write down.
+    fn statement() -> impl Strategy<Value = String> {
+        let piece = select(vec![
+            "'", "\"", "E'", "\\", "$$", "$a$", "$é$", "--", "/*", "*/", "\n", "\r", " ", "a", "é",
+            "1 ", "@a ", "@b_1 ", "@ ", "-", ";",
+        ]);
+        vec(piece, 0..12).prop_map(|pieces| pieces.concat())
+    }
+
+    proptest! {
+        #[test]
+        fn a_blank_is_where_postgresql_reads_an_operator(sql in statement()) {
+            let Ok(scanned) = pg_query::scan(&sql) else {
+                return Ok(());
+            };
+            let expected: Vec<usize> = sql
+                .match_indices('@')
+                .map(|(at, _)| at)
+                .filter(|at| sql[at + 1..].starts_with(['a', 'b']))
+                .filter(|at| {
+                    scanned.tokens.iter().any(|token| {
+                        token.token == Token::Op as i32
+                            && (token.start as usize..token.end as usize).contains(at)
+                    })
+                })
+                .collect();
+            let found: Vec<usize> = sql_text::blanks(sql.as_bytes(), Postgres)
+                .into_iter()
+                .map(|(start, _)| start)
+                .collect();
+            prop_assert_eq!(found, expected);
+        }
+
+        #[test]
+        fn text_is_read_back_as_it_was_given(text in "[^\0]*") {
+            let sql = filled("SELECT @v", Postgres, &[("v", ValueType::Text, &text)]).sql;
+            let parsed = pg_query::parse(&sql, pg_query::ParserOptions::DEFAULT).unwrap();
+            let read = parsed.protobuf.nodes().into_iter().find_map(|(node, ..)| match node {
+                NodeRef::AConst(value) => value.val.clone(),
+                _ => None,
+            });
+            prop_assert_eq!(
+                read,
+                Some(a_const::Val::Sval(pg_query::protobuf::String { sval: text }))
+            );
+        }
+
+        #[test]
+        fn text_never_reaches_past_its_own_quotes(text in any::<String>()) {
+            for dialect in [Postgres, BigQuery] {
+                let sql = filled("@v, @after", dialect, &[("v", ValueType::Text, &text)]).sql;
+                prop_assert_eq!(names(&sql, dialect), ["after"]);
+            }
+        }
+
+        #[test]
+        fn a_number_is_one_postgresql_reads(
+            text in "[-+]?([0-9]{1,3}[.]?[0-9]{0,2}|[.][0-9]{1,2})([eE][-+]?[0-9]{1,2})?"
+        ) {
+            prop_assert!(is_number(text.as_bytes()));
+            let sql = filled("SELECT 1-@n", Postgres, &[("n", ValueType::Number, &text)]).sql;
+            prop_assert!(pg_query::parse(&sql, pg_query::ParserOptions::DEFAULT).is_ok(), "{}", sql);
+        }
+
+        #[test]
+        fn every_float_is_a_number(number in any::<f64>().prop_filter("finite", |n| n.is_finite())) {
+            prop_assert!(is_number(number.to_string().as_bytes()), "{}", number);
+            let exponent = format!("{number:e}");
+            prop_assert!(is_number(exponent.as_bytes()), "{}", exponent);
         }
     }
 }

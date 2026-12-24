@@ -529,6 +529,7 @@ fn hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
     use serde_json::json;
 
     use super::*;
@@ -729,14 +730,81 @@ mod tests {
         assert_eq!(f64_to_json(f64::NAN), Value::String("NaN".into()));
         assert_eq!(f64_to_json(f64::INFINITY), Value::String("inf".into()));
     }
+
+    /// As the server splits a number: into groups of four digits either way
+    /// from the point, without the groups of zeros at either end.
+    fn sent(whole: &str, fraction: &str, negative: bool) -> Vec<u8> {
+        let whole = format!("{}{whole}", "0".repeat((4 - whole.len() % 4) % 4));
+        let fraction = format!("{fraction}{}", "0".repeat((4 - fraction.len() % 4) % 4));
+        let mut weight = (whole.len() / 4) as i16 - 1;
+        let mut digits: Vec<i16> = (whole + &fraction)
+            .as_bytes()
+            .chunks(4)
+            .map(|group| std::str::from_utf8(group).unwrap().parse().unwrap())
+            .collect();
+        while digits.first() == Some(&0) {
+            digits.remove(0);
+            weight -= 1;
+        }
+        while digits.last() == Some(&0) {
+            digits.pop();
+        }
+        numeric_bytes(weight, if negative { 0x4000 } else { 0 }, &digits)
+    }
+
+    proptest! {
+        #[test]
+        fn a_numeric_keeps_every_digit(
+            whole in "0|[1-9][0-9]{0,30}", fraction in "([0-9]{0,30}[1-9])?", negative in any::<bool>()
+        ) {
+            // PostgreSQL has no negative zero.
+            let negative = negative && (whole != "0" || !fraction.is_empty());
+            let sign = if negative { "-" } else { "" };
+            let point = if fraction.is_empty() { "" } else { "." };
+            prop_assert_eq!(
+                numeric(&sent(&whole, &fraction, negative)).unwrap(),
+                format!("{sign}{whole}{point}{fraction}")
+            );
+        }
+
+        #[test]
+        fn a_day_is_the_one_after_the_day_before(days in any::<i32>()) {
+            let (year, month, day) = civil(days.into());
+            let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+            let length = match month {
+                2 => 28 + u8::from(leap),
+                4 | 6 | 9 | 11 => 30,
+                _ => 31,
+            };
+            let next = match (month, day) {
+                (12, 31) => (year + 1, 1, 1),
+                _ if day == length => (year, month + 1, 1),
+                _ => (year, month, day + 1),
+            };
+            prop_assert_eq!(civil(i64::from(days) + 1), next);
+        }
+
+        #[test]
+        fn bytes_that_are_no_value_are_an_error_rather_than_a_panic(bytes in any::<Vec<u8>>()) {
+            for (_, builtin) in DECODED {
+                let _ = scalar(&bytes, *builtin);
+            }
+        }
+    }
 }
 
 /// What only a PostgreSQL can say; see `testing` for which one, and when it is skipped.
 #[cfg(test)]
 mod live {
+    use proptest::collection::vec;
+    use proptest::option;
+    use proptest::prelude::*;
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
     use serde_json::json;
 
     use crate::drivers::postgres::testing::*;
+    use crate::sql_text::{quote_literal, Dialect};
 
     #[tokio::test(flavor = "multi_thread")]
     async fn values_reach_the_frontend_as_json() {
@@ -822,7 +890,12 @@ mod live {
                     '-Infinity'::numeric AS negative_infinity,
                     ARRAY['NaN', 'Infinity', '1.50']::numeric[] AS exacts,
                     'x'::\"char\" AS letter,
-                    '\\200'::\"char\" AS high_byte",
+                    '\\200'::\"char\" AS high_byte,
+                    'infinity'::timestamptz AS always,
+                    '10000-01-01'::timestamp AS far_midnight,
+                    '[0:1]={t,f}'::bool[] AS shifted_flags,
+                    '[0:1]={true,false}'::jsonb[] AS shifted_documents,
+                    '(1,2)'::point AS not_decoded",
         )
         .await
         .unwrap();
@@ -846,7 +919,66 @@ mod live {
                 json!(["NaN", "Infinity", "1.5"]),
                 json!("x"),
                 json!("\\200"),
+                json!("infinity"),
+                json!("10000-01-01 00:00:00"),
+                json!("[0:1]={t,f}"),
+                json!("[0:1]={true,false}"),
+                json!("<POINT>"),
             ]
         );
+    }
+
+    /// Values drawn at random, all read in one query: the server is asked how
+    /// it writes each, so what is expected is not this module's own idea.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn any_value_written_out_is_written_as_postgres_writes_it() {
+        let Some(session) = session_or_skip().await else {
+            return;
+        };
+        let word = option::of(r#"[aA{}",\\ \t\né\u{a0}]{0,3}|null|NULL"#);
+        let words = vec(word, 1..4).prop_map(|words| {
+            let last = words.len() - 1;
+            let words: Vec<String> = words
+                .iter()
+                .map(|word| {
+                    word.as_ref()
+                        .map_or("NULL".into(), |word| quote_literal(word, Dialect::Postgres))
+                })
+                .collect();
+            format!(
+                "('[0:{last}]=' || ARRAY[{}]::text[]::text)::text[]",
+                words.join(",")
+            )
+        });
+        let number = r"-?[0-9]{1,30}(\.[0-9]{1,30})?".prop_map(|n| format!("'{n}'::numeric"));
+        // Every day PostgreSQL holds.
+        let day = (-2_451_545..=2_145_031_948).prop_map(|n| format!("'2000-01-01'::date + ({n})"));
+        // Past the years `time` holds, up to the last microsecond.
+        let moment =
+            (252_455_616_000i64..=9_223_371_331_199, 0..1_000_000).prop_map(|(seconds, micros)| {
+                format!("'2000-01-01'::timestamp + '{seconds} s {micros} us'::interval")
+            });
+        for (value, written) in [
+            (words.boxed(), "v::text"),
+            (number.boxed(), "trim_scale(v)::text"),
+            (day.boxed(), "v::text"),
+            (moment.boxed(), "v::text"),
+        ] {
+            let mut runner = TestRunner::default();
+            let values = vec(value, ROW_LIMIT)
+                .new_tree(&mut runner)
+                .unwrap()
+                .current();
+            let rows: Vec<String> = values.iter().map(|value| format!("({value})")).collect();
+            let sql = format!(
+                "SELECT v, {written} FROM (VALUES {}) AS t (v)",
+                rows.join(",")
+            );
+            let result = run(&session, &sql).await.unwrap();
+            assert_eq!(result.rows.len(), ROW_LIMIT);
+            for (row, value) in result.rows.iter().zip(&values) {
+                assert_eq!(row[0], row[1], "{value}");
+            }
+        }
     }
 }

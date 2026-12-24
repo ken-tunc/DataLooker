@@ -1,0 +1,16 @@
+# Read by cargo-mutants alone; see `scripts/mutants.sh`.
+
+# The test that builds a language server takes a minute, for every mutant.
+additional_cargo_test_args = ["--", "--skip", "lsp::install::live"]
+
+# Every test is in the library, so the binary need not be built for each mutant.
+additional_cargo_args = ["--lib"]
+
+exclude_globs = [
+  # The window's thin callers of `App`, which no test calls.
+  "src/commands/**",
+  "src/lib.rs",
+  "src/main.rs",
+  # Only Verus compiles it, so no test could notice a change.
+  "src/sql_text/proof.rs",
+]

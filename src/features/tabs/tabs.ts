@@ -302,6 +302,7 @@ function nextPage(tab: TableView, view: Partial<TableView>): number {
 
 if (import.meta.vitest) {
   const { describe, expect, it } = import.meta.vitest;
+  const fc = await import("fast-check");
 
   const three = (): TabsState => openSqlTab(openSqlTab(openSqlTab(undefined, "a"), "b"), "c");
   const ids = (state: TabsState) => state.tabs.map((tab) => tab.id);
@@ -632,6 +633,114 @@ if (import.meta.vitest) {
     it("wraps in both directions", () => {
       expect(shiftTab(activateTab(three(), "c"), 1).activeId).toBe("a");
       expect(shiftTab(activateTab(three(), "a"), -1).activeId).toBe("c");
+    });
+  });
+
+  describe("whatever the reader does", () => {
+    const id = fc.nat({ max: 9 }).map((n) => `t${n}`);
+    const name = fc.constantFrom("a", "b");
+    type Step = (state: TabsState | undefined, fresh: string) => TabsState | undefined;
+    const on =
+      (act: (state: TabsState) => TabsState | null): Step =>
+      (state) =>
+        state && (act(state) ?? undefined);
+    const step = fc.oneof(
+      fc.boolean().map(
+        (agent): Step =>
+          (s, fresh) =>
+            openSqlTab(s, fresh, "", undefined, agent),
+      ),
+      fc.tuple(name, name).map(
+        ([a, b]): Step =>
+          (s, fresh) =>
+            openTableTab(s, fresh, a, b),
+      ),
+      fc.tuple(name, name, name).map(
+        ([a, b, c]): Step =>
+          (s, fresh) =>
+            openRoutineTab(s, fresh, a, b, c),
+      ),
+      name.map(
+        (a): Step =>
+          (s, fresh) =>
+            openDiagramTab(s, fresh, a),
+      ),
+      id.map((t) => on((s) => closeTab(s, t))),
+      id.map((t) => on((s) => activateTab(s, t))),
+      fc.integer({ min: -3, max: 3 }).map((by) => on((s) => shiftTab(s, by))),
+    );
+    const run = (steps: Step[]) =>
+      steps.reduce<TabsState | undefined>((state, act, at) => act(state, `t${at}`), undefined);
+    const steps = fc.array(step, { maxLength: 10 });
+
+    it("keeps one tab in front, and no table, routine or diagram open twice", async () => {
+      await fc.assert(
+        fc.property(steps, (taken) => {
+          const state = run(taken);
+          if (!state) return;
+          expect(ids(state)).toContain(state.activeId);
+          const titles = state.tabs.map((tab) => `${tab.kind} ${tab.title}`);
+          expect(new Set(titles).size).toBe(titles.length);
+        }),
+      );
+    });
+
+    it("changes the tab it names and no other", async () => {
+      const change = fc.constantFrom<(state: TabsState, id: string) => TabsState>(
+        (state, tab) => setSql(state, tab, "SELECT 1"),
+        adoptSql,
+        (state, tab) => setTableView(state, tab, { filter: "x" }),
+        (state, tab) => setUnsaved(state, tab, true),
+      );
+      await fc.assert(
+        fc.property(steps, id, change, (taken, named, act) => {
+          const state = run(taken);
+          if (!state) return;
+          const after = act(state, named);
+          expect(after.activeId).toBe(state.activeId);
+          expect(after.tabs.filter((tab) => tab.id !== named)).toEqual(
+            state.tabs.filter((tab) => tab.id !== named),
+          );
+          expect(after.tabs.map((tab) => tab.title)).toEqual(state.tabs.map((tab) => tab.title));
+        }),
+      );
+    });
+
+    it("comes back after a restart as it was saved", async () => {
+      await fc.assert(
+        fc.property(steps, (taken) => {
+          const saved = toSaved(run(taken));
+          const fresh = saved.tabs.map((_, at) => `r${at}`);
+          expect(toSaved(restoreTabs(undefined, saved, fresh))).toEqual(saved);
+        }),
+      );
+    });
+  });
+
+  describe("tabs that are alike in part", () => {
+    it("opens two tables of one schema, and two routines of one name", () => {
+      const tables = openTableTab(openTableTab(undefined, "t1", "a", "x"), "t2", "a", "y");
+      expect(ids(tables)).toEqual(["t1", "t2"]);
+      const routines = openRoutineTab(
+        openRoutineTab(undefined, "r1", "a", "f", ""),
+        "r2",
+        "b",
+        "f",
+        "",
+      );
+      expect(ids(openRoutineTab(routines, "r3", "a", "g", ""))).toEqual(["r1", "r2", "r3"]);
+    });
+
+    it("restores a table beside others it shares a schema or a name with", () => {
+      const open = openTableTab(openTableTab(undefined, "t1", "a", "y"), "t2", "b", "x");
+      const saved: SavedTabs = { tabs: [{ kind: "table", schema: "a", table: "x" }], active: 0 };
+      expect(ids(restoreTabs(open, saved, ["r"]) as TabsState)).toEqual(["r", "t1", "t2"]);
+    });
+
+    it("starts again from the first page when the sort changes", () => {
+      const paged = setTableView(openTableTab(undefined, "t1", "a", "x"), "t1", { page: 3 });
+      const sort = { column: "id", descending: true };
+      expect(setTableView(paged, "t1", { sort }).tabs[0]).toMatchObject({ sort, page: 0 });
     });
   });
 }

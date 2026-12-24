@@ -120,6 +120,7 @@ export function usePanZoom(drawing: Size, fit: (drawing: Size, viewport: Size) =
 
 if (import.meta.vitest) {
   const { describe, expect, it } = import.meta.vitest;
+  const fc = await import("fast-check");
 
   describe("zoomAt", () => {
     it("keeps the point under the pointer where it was", () => {
@@ -158,6 +159,47 @@ if (import.meta.vitest) {
         x: 600 - 24 - (500 + size.width),
         y: 400 - 24 - (500 + size.height),
       });
+    });
+  });
+
+  describe("for any view", () => {
+    const number = (min: number, max: number) => fc.double({ min, max, noNaN: true });
+    const view = fc.record({ x: number(-1e4, 1e4), y: number(-1e4, 1e4), k: number(0.05, 2) });
+
+    it("zooms about the pointer, and within the bounds", async () => {
+      const pointer = fc.record({ x: number(0, 2e3), y: number(0, 2e3) });
+      await fc.assert(
+        fc.property(view, number(0.1, 10), pointer, (from, factor, at) => {
+          const to = zoomAt(from, factor, at);
+          expect((at.x - to.x) / to.k).toBeCloseTo((at.x - from.x) / from.k, 3);
+          expect((at.y - to.y) / to.k).toBeCloseTo((at.y - from.y) / from.k, 3);
+          expect(to.k).toBeGreaterThanOrEqual(Math.min(from.k, ZOOM.min));
+          expect(to.k).toBeLessThanOrEqual(ZOOM.max);
+        }),
+      );
+    });
+
+    it("reveals the whole of a box that fits, and then has nothing left to do", async () => {
+      const viewport = { width: 600, height: 400 };
+      const box = fc.record({
+        x: number(-1e4, 1e4),
+        y: number(-1e4, 1e4),
+        width: number(1, 270),
+        height: number(1, 170),
+      });
+      await fc.assert(
+        fc.property(view, box, (from, wanted) => {
+          const to = reveal(from, wanted, viewport);
+          const [left, top] = [to.x + wanted.x * to.k, to.y + wanted.y * to.k];
+          expect(left).toBeGreaterThan(24 - 1e-6);
+          expect(top).toBeGreaterThan(24 - 1e-6);
+          expect(left + wanted.width * to.k).toBeLessThan(600 - 24 + 1e-6);
+          expect(top + wanted.height * to.k).toBeLessThan(400 - 24 + 1e-6);
+          const again = reveal(to, wanted, viewport);
+          expect(again.x).toBeCloseTo(to.x, 6);
+          expect(again.y).toBeCloseTo(to.y, 6);
+        }),
+      );
     });
   });
 }

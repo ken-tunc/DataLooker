@@ -28,6 +28,15 @@ in that module's doc comment, not here.
   lives in the wiring between components.
 - A test that needs a server sits in a `live` module beside the code it covers. It skips
   itself only when the server is absent; a server that answers has to work.
+- Code that reads or writes a language, or that has to hold for every value, has a property
+  test beside its examples: proptest in Rust, fast-check in TypeScript. Judge it by
+  something that is not the code again — PostgreSQL's own parser (`pg_query`), a live
+  server, an inverse, a slower and plainer way to the answer. Commit the
+  `proptest-regressions/` file a failure leaves.
+- `scripts/mutants.sh` names the changes no test would notice on the lines a branch
+  touched. It is a list to read and not a gate, since a survivor may change nothing a test
+  could see: add a test where the behaviour matters, never one that repeats the code to
+  raise the score.
 - Validate with `vp check` and `vp test --run`, and in `src-tauri` with `cargo fmt
   --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`; after touching
   `sql_text/`, `scripts/verify.sh` too. CI runs exactly these.

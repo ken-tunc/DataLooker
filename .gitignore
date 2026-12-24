@@ -32,3 +32,8 @@ __screenshots__
 .env.local
 .env.*.local
 .envrc
+
+# What mutation testing reports, and the copy it breaks
+reports
+.stryker-tmp
+mutants.out*

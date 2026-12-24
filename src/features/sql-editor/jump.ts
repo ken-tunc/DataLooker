@@ -89,6 +89,7 @@ export function written(name: QualifiedName): string {
 
 if (import.meta.vitest) {
   const { describe, expect, it } = import.meta.vitest;
+  const fc = await import("fast-check");
 
   const at = (line: string) => identifierAt(line, line.indexOf("|"));
   /** The cursor is written as `|`, and taken back out before the line is read. */
@@ -184,6 +185,30 @@ if (import.meta.vitest) {
     it("puts the name back the way it was qualified", () => {
       expect(written({ schema: null, name: "orders" })).toBe("orders");
       expect(written({ schema: "shop", name: "orders" })).toBe("shop.orders");
+    });
+  });
+
+  describe("identifierAt, for any quoted name", () => {
+    it("reads back the name that was quoted, from anywhere in it", async () => {
+      const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
+      const name = fc.string({ unit: fc.constantFrom("a", "B", '"', ".", " ", "é"), minLength: 1 });
+      await fc.assert(
+        fc.property(name, name, fc.nat(), (schema, table, place) => {
+          const text = `${quote(schema)}.${quote(table)}`;
+          const line = `select 1 from ${text} where x`;
+          const at = line.indexOf('"') + (place % (text.length + 1));
+          expect(identifierAt(line, at)).toEqual({ schema, name: table });
+        }),
+      );
+    });
+
+    it("joins names by a period alone", () => {
+      expect(cursor("select a + . b|")).toEqual({ schema: null, name: "b" });
+      expect(cursor("select a . + b|")).toEqual({ schema: null, name: "b" });
+    });
+
+    it("finds no name where the cursor is in none", () => {
+      expect(cursor("a = | b")).toBeNull();
     });
   });
 }

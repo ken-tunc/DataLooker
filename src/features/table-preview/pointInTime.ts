@@ -83,6 +83,7 @@ export function parseWallClock(text: string, timeZone: string): Date | null {
 
 if (import.meta.vitest) {
   const { describe, expect, it } = import.meta.vitest;
+  const fc = await import("fast-check");
 
   const utc = (iso: string) => new Date(iso);
 
@@ -147,6 +148,38 @@ if (import.meta.vitest) {
       expect(parseWallClock("2025-03-09 03:30", "America/New_York")).toEqual(
         utc("2025-03-09T07:30:00Z"),
       );
+    });
+  });
+
+  describe("a point written and read back", () => {
+    it("is the same one in any zone, to the second", async () => {
+      // Until 1972 Liberia's offset had seconds, which this notation leaves out.
+      const point = fc.date({
+        min: new Date("1973-01-01T00:00:00Z"),
+        max: new Date("9998-12-31T00:00:00Z"),
+        noInvalidDate: true,
+      });
+      const zone = fc.constantFrom(...Intl.supportedValuesOf("timeZone"));
+      await fc.assert(
+        fc.property(point, zone, (at, timeZone) => {
+          at.setUTCMilliseconds(0);
+          expect(parseWallClock(` ${wallClock(at, timeZone)} `, timeZone)).toEqual(at);
+        }),
+      );
+    });
+
+    it("refuses each part that rolls over, and text around a point", () => {
+      for (const text of [
+        "2025-13-01 10:00:00",
+        "2025-04-31 10:00:00",
+        "2025-12-31 24:00:00",
+        "2025-01-02 10:60:00",
+        "2025-01-02 10:00:60",
+        "at 2025-01-02 10:00:00",
+        "2025-01-02 10:00:00 or so",
+      ]) {
+        expect(parseWallClock(text, "UTC"), text).toBeNull();
+      }
     });
   });
 }
