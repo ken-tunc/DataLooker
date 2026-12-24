@@ -232,7 +232,7 @@ pub async fn tree(conn: &mut PgConnection) -> Result<SchemaTree, sqlx::Error> {
         }
     }
 
-    for row in &sequence_rows(&mut *conn).await? {
+    for row in &listed(&mut *conn, SEQUENCES).await? {
         let Some(&at) = at.get(&row.try_get::<String, _>("schema_name")?) else {
             continue;
         };
@@ -267,8 +267,7 @@ pub async fn tree(conn: &mut PgConnection) -> Result<SchemaTree, sqlx::Error> {
 /// left out: PostgreSQL looks its arguments up as they are now, and has none.
 async fn routines(conn: &mut PgConnection) -> Result<Vec<(String, Routine)>, sqlx::Error> {
     let mut found = Vec::new();
-    let mut rows = sqlx::query(ROUTINES).fetch(conn);
-    while let Some(row) = rows.try_next().await? {
+    for row in &listed(conn, ROUTINES).await? {
         let Some(arguments) = row.try_get("arguments")? else {
             continue;
         };
@@ -349,25 +348,29 @@ pub async fn columns(
     Ok(columns)
 }
 
-/// `pg_sequences` opens each sequence to read its value, and one dropped after
-/// the catalog listed it cannot be opened. Read again, it is no longer listed.
-async fn sequence_rows(conn: &mut PgConnection) -> Result<Vec<PgRow>, sqlx::Error> {
+/// Every row of a catalog `query` that looks further into what it lists: a
+/// sequence is opened for its value, and a routine's arguments and their types
+/// are looked up. One dropped in between fails the whole query. Read again, it
+/// is no longer listed.
+async fn listed(conn: &mut PgConnection, query: &'static str) -> Result<Vec<PgRow>, sqlx::Error> {
     let mut tries = 0;
     loop {
-        match sqlx::query(SEQUENCES).fetch_all(&mut *conn).await {
+        match sqlx::query(query).fetch_all(&mut *conn).await {
             Err(error) if tries < 3 && vanished(&error) => tries += 1,
             read => return read,
         }
     }
 }
 
-/// What PostgreSQL says when a relation it has just listed is gone.
+/// What PostgreSQL says when something it has just listed is gone.
 fn vanished(error: &sqlx::Error) -> bool {
     matches!(
         error,
         sqlx::Error::Database(error)
             if error.code().as_deref() == Some("XX000")
-                && error.message().starts_with("could not open relation")
+                && ["could not open relation", "cache lookup failed"]
+                    .iter()
+                    .any(|gone| error.message().starts_with(gone))
     )
 }
 
@@ -849,18 +852,22 @@ mod live {
             .unwrap();
     }
 
-    /// A connection whose snapshot is of now, so that it goes on listing what
-    /// is dropped next, as a catalog read racing a drop does.
-    async fn before_a_drop() -> sqlx::PgConnection {
+    async fn connection() -> sqlx::PgConnection {
         let options = sqlx::postgres::PgConnectOptions::new()
             .host(&var("DATALOOKER_TEST_PG_HOST", "localhost"))
             .port(var("DATALOOKER_TEST_PG_PORT", "55432").parse().unwrap())
             .database(&var("DATALOOKER_TEST_PG_DATABASE", "datalooker_test"))
             .username(&var("DATALOOKER_TEST_PG_USERNAME", "datalooker"))
             .password(&var("DATALOOKER_TEST_PG_PASSWORD", "datalooker"));
-        let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect_with(&options)
+        <sqlx::PgConnection as sqlx::Connection>::connect_with(&options)
             .await
-            .unwrap();
+            .unwrap()
+    }
+
+    /// A connection whose snapshot is of now, so that it goes on listing what
+    /// is dropped next, as a catalog read racing a drop does.
+    async fn before_a_drop() -> sqlx::PgConnection {
+        let mut conn = connection().await;
         for statement in [
             "BEGIN ISOLATION LEVEL REPEATABLE READ",
             "SELECT 1 FROM pg_class",
@@ -932,6 +939,40 @@ mod live {
             .unwrap_err();
         assert!(super::vanished(&error), "{error:?}");
         assert!(!super::vanished(&sqlx::Error::RowNotFound));
+    }
+
+    /// A routine dropped between two lookups of one query cannot be arranged, so
+    /// a function says what PostgreSQL would. It counts in a sequence, which
+    /// keeps its count when the statement fails.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_fails_on_something_dropped_is_read_again_but_not_for_ever() {
+        if session_or_skip().await.is_none() {
+            return;
+        }
+        let mut conn = connection().await;
+        for statement in [
+            "CREATE TEMPORARY SEQUENCE reads",
+            "CREATE FUNCTION pg_temp.gone_until(last int) RETURNS bigint LANGUAGE plpgsql AS $$
+             DECLARE read bigint := nextval('pg_temp.reads');
+             BEGIN
+                 IF read < last THEN
+                     RAISE 'cache lookup failed for aggregate 1' USING ERRCODE = 'XX000';
+                 END IF;
+                 RETURN read;
+             END $$",
+        ] {
+            sqlx::query(statement).execute(&mut conn).await.unwrap();
+        }
+
+        let rows = super::listed(&mut conn, "SELECT pg_temp.gone_until(3)")
+            .await
+            .unwrap();
+        assert_eq!(sqlx::Row::get::<i64, _>(&rows[0], 0), 3);
+
+        let error = super::listed(&mut conn, "SELECT pg_temp.gone_until(100)")
+            .await
+            .unwrap_err();
+        assert!(super::vanished(&error), "{error:?}");
     }
 
     #[tokio::test(flavor = "multi_thread")]
