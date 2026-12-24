@@ -136,6 +136,10 @@ fn strip(error: pg_query::Error) -> String {
 
 #[cfg(test)]
 mod tests {
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+
     use super::*;
 
     fn errors(sql: &str) -> Vec<SyntaxError> {
@@ -201,6 +205,13 @@ mod tests {
     }
 
     #[test]
+    fn a_word_is_looked_for_only_in_the_statement_that_failed() {
+        let error = only("SELECT a, b; SELECT , 1; SELECT c, d");
+
+        assert_eq!((error.start_column, error.end_column), (21, 22));
+    }
+
+    #[test]
     fn a_statement_still_being_typed_is_not_a_mistake() {
         assert_eq!(errors("SELECT"), []);
         assert_eq!(errors("SELECT * FROM"), []);
@@ -232,5 +243,33 @@ mod tests {
             Some("SLECT")
         );
         assert_eq!(named_token("syntax error at end of input"), None);
+    }
+
+    proptest! {
+        #[test]
+        fn a_position_is_the_lines_and_units_before_it(
+            before in "[a🙂é\n\r]*", after in "[a🙂é\n\r]*"
+        ) {
+            let last = before.rsplit('\n').next().unwrap();
+            prop_assert_eq!(
+                position(&format!("{before}{after}"), before.len()),
+                (
+                    before.matches('\n').count() as u32 + 1,
+                    last.encode_utf16().count() as u32 + 1
+                )
+            );
+        }
+
+        #[test]
+        fn a_mistake_is_marked_where_it_is_whatever_comes_before(
+            before in vec(select(vec!["SELECT 1;", "SELECT '🙂;';", "\n", "-- é;\n", "SELECT;"]), 0..8)
+        ) {
+            let before = before.concat();
+            let error = only(&format!("{before}SLECT 1"));
+            prop_assert_eq!(
+                (error.start_line, error.start_column),
+                position(&before, before.len())
+            );
+        }
     }
 }

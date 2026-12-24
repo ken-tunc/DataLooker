@@ -468,6 +468,20 @@ mod live {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_that_only_reads_refuses_a_write_nothing_else_stopped() {
+        let Some(session) = session_or_skip().await else {
+            return;
+        };
+
+        let refused = run(&session.reading_only(), "CREATE TABLE never (n int)").await;
+
+        assert!(
+            matches!(&refused, Err(AppError::Database(message)) if message.contains("read-only")),
+            "{refused:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_rejected_statement_leaves_the_session_usable() {
         let Some(session) = session_or_skip().await else {
             return;

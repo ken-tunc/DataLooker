@@ -88,6 +88,8 @@ export default defineConfig({
       "react/exhaustive-deps": "error",
       "react/rules-of-hooks": "error",
       "react/only-export-components": "warn",
+      // A property nobody awaits passes whatever it finds.
+      "typescript/no-floating-promises": "error",
       // Faded text takes a named colour; see src/index.css.
       "design/named-text-colours": "error",
       // The React Compiler memoizes for us; see CLAUDE.md.

@@ -138,6 +138,72 @@ jobs:
           name: rust-coverage
           path: src-tauri/coverage/
 
+  # What the tests would not notice breaking, on the lines a pull request
+  # changes. It informs and never fails for what it finds: whether a survivor
+  # matters is a person's to say. A large change is cut off part-way.
+  mutants:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [frontend, backend]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: voidzero-dev/setup-vp@v1.23.1
+        if: matrix.half == 'frontend'
+        with:
+          cache: true
+
+      - run: vp install --frozen-lockfile
+        if: matrix.half == 'frontend'
+
+      # As the `rust` job does.
+      - name: Install system dependencies
+        if: matrix.half == 'backend'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libwebkit2gtk-4.1-dev \
+            libjavascriptcoregtk-4.1-dev \
+            libsoup-3.0-dev \
+            libgtk-3-dev \
+            librsvg2-dev \
+            libclang-dev
+
+      - uses: taiki-e/install-action@v2.91.6
+        if: matrix.half == 'backend'
+        with:
+          tool: cargo-mutants
+
+      - name: Start PostgreSQL
+        if: matrix.half == 'backend'
+        run: docker compose up -d --wait
+
+      # In place spares a copy its build. The order is shuffled so that a run
+      # cut off has looked everywhere.
+      - name: Break the changed lines
+        env:
+          HALF: ${{ matrix.half }}
+          OPTIONS: ${{ matrix.half == 'backend' && '--in-place --shuffle --no-times' || '' }}
+        # For `pipefail`.
+        shell: bash
+        run: |
+          code=0
+          # shellcheck disable=SC2086
+          timeout 25m scripts/mutants.sh "$HALF" $OPTIONS 2>&1 | tee mutants.txt || code=$?
+          {
+            echo "## Changes no $HALF test noticed"
+            [ "$code" -ne 124 ] || echo 'Cut off after 25 minutes.'
+            echo '```'
+            tail -c 500000 mutants.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$code" -eq 124 ] || exit "$code"
+
   # Verus brings its own compiler and needs nothing the app is built with.
   proofs:
     runs-on: ubuntu-24.04

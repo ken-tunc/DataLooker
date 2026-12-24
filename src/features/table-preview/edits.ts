@@ -126,6 +126,7 @@ export function tableEdits(
 
 if (import.meta.vitest) {
   const { describe, expect, it } = import.meta.vitest;
+  const fc = await import("fast-check");
 
   const row = (id: string, version = "100"): PendingRow => ({ key: { id }, version, set: {} });
   const saved = (edits: PendingEdits) => tableEdits("c1", "shop", "people", edits);
@@ -200,6 +201,39 @@ if (import.meta.vitest) {
 
     it("tells apart keys a separator would have run together", () => {
       expect(rowKeyOf({ a: "1:2" })).not.toBe(rowKeyOf({ a: "1", b: "2" }));
+    });
+  });
+
+  describe("rowKeyOf, for any key", () => {
+    // Few enough pieces that two keys often come out the same.
+    const text = fc.string({ unit: fc.constantFrom("a", ",", '"'), maxLength: 2 });
+    const key = fc.dictionary(text, fc.option(text), { maxKeys: 2 });
+
+    it("is the same for the same key only", async () => {
+      expect(rowKeyOf({ id: "1" })).not.toBe(rowKeyOf({ id: "2" }));
+      expect(rowKeyOf({ id: null })).not.toBe(rowKeyOf({ id: "null" }));
+      await fc.assert(
+        fc.property(key, key, (a, b) => {
+          const reversed = Object.fromEntries(Object.entries(a).reverse());
+          expect(rowKeyOf(reversed)).toBe(rowKeyOf(a));
+          const same =
+            Object.keys(a).length === Object.keys(b).length &&
+            Object.entries(a).every(
+              ([column, value]) => Object.hasOwn(b, column) && b[column] === value,
+            );
+          expect(rowKeyOf(a) === rowKeyOf(b)).toBe(same);
+        }),
+      );
+    });
+  });
+
+  describe("withNewValue", () => {
+    it("fills in the one row it names", () => {
+      const two = withNewRow(withNewRow(NO_EDITS, "draft-1"), "draft-2");
+      expect(withNewValue(two, "draft-2", "name", "Ada").inserts).toEqual([
+        { id: "draft-1", values: {} },
+        { id: "draft-2", values: { name: "Ada" } },
+      ]);
     });
   });
 }

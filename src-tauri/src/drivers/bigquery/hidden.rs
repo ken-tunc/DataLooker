@@ -473,6 +473,8 @@ fn tokens(sql: &str) -> Vec<(Token, Range<usize>)> {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     fn users() -> Covered {
@@ -601,6 +603,14 @@ mod tests {
             "SELECT TO_JSON(s) FROM (SELECT * FROM app.users) s",
             "SELECT ARRAY(SELECT AS STRUCT * FROM app.users) AS a",
             "FROM app.users |> AS x |> SELECT TO_JSON(x)",
+            "SELECT AS VALUE NULL FROM app.users",
+            "SELECT TO_JSON(users) FROM app.users WHERE id = 1",
+            "SELECT TO_JSON(u) FROM app.users`u`",
+            "SELECT TO_JSON(s) FROM app.orders o JOIN (SELECT * FROM app.users) s ON true",
+            // A row is used whatever stands before or after it.
+            "SELECT u IN (SELECT 1) FROM app.users u",
+            "SELECT id > (u) FROM app.users u",
+            "SELECT id-u FROM app.users u",
         ] {
             assert!(takes_a_row(sql, &[users()]), "{sql}");
         }
@@ -611,9 +621,43 @@ mod tests {
             "WITH x AS (SELECT * FROM app.users) SELECT y.id FROM x y WHERE y.id > 1",
             "SELECT s.id FROM (SELECT * FROM app.users) AS s",
             "SELECT 'u' FROM app.users u",
+            "SELECT (SELECT 1) AS n FROM app.users ORDER BY n",
+            "SELECT TO_JSON(o) FROM app.users JOIN orders o ON o.id = users.id",
+            "WITH x AS (SELECT * FROM app.users) SELECT o.id FROM app.orders o JOIN x ON x.id = o.id",
+            "FROM app.users |> AS x |> WHERE x.id = 1",
+            "WITH o AS (SELECT 1 AS n), x AS (SELECT * FROM app.users) SELECT x.id FROM x",
         ] {
             assert!(!takes_a_row(sql, &[users()]), "{sql}");
         }
+    }
+
+    #[test]
+    fn a_name_is_read_whole_dashes_digits_and_all() {
+        let read = |sql: &str| {
+            paths(sql)
+                .into_iter()
+                .map(|path| (path.parts.join("/"), path.aliased))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            read("FROM my-shop.app.2024_users u, app.t WHERE 1.5 > a.b"),
+            [
+                ("my-shop/app/2024_users".to_string(), true),
+                ("app/t".to_string(), false),
+                ("a/b".to_string(), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_error_names_the_hidden_columns_only_where_there_are_some() {
+        let error = || AppError::Database("Unrecognized name: email".into());
+
+        let told = explained(error(), &["users.email".into()]);
+        assert!(matches!(told, AppError::Conflict(message)
+            if message.contains("Unrecognized name: email") && message.contains("users.email")));
+        assert!(matches!(explained(error(), &[]), AppError::Database(_)));
     }
 
     #[test]
@@ -625,6 +669,30 @@ mod tests {
         }];
         for columns in [None, Some(vec![])] {
             assert!(Covered::new("p", "app", "users", columns, &hidden).is_err());
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn nothing_written_around_a_table_keeps_it_from_being_replaced(
+            comment in "[^\r\n]*", end in "\r|\n|\r\n", text in any::<String>()
+        ) {
+            let text = text.replace('\\', "\\\\").replace('"', "\\\"");
+            for sql in [
+                format!("SELECT 1 --{comment}{end}FROM app.users"),
+                format!("SELECT 1 #{comment}{end}FROM app.users"),
+                format!("SELECT \"{text}\" FROM app.users"),
+                format!("SELECT r\"\"\"{text}\"\"\" FROM app.users"),
+            ] {
+                let rewritten = kept(&sql);
+                prop_assert_eq!(rewritten, sql.replace("FROM app.users", "FROM (…) AS `users`"));
+            }
+        }
+
+        #[test]
+        fn no_text_is_too_odd_to_read(sql in r#"(['"`\\.\-#/*()\r\n é>,]|[a-zA-Z0-9]|AS | app.users ){0,20}"#) {
+            rewrite(&sql, &[users()]);
+            takes_a_row(&sql, &[users()]);
         }
     }
 }

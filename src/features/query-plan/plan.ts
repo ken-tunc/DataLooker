@@ -376,6 +376,34 @@ if (import.meta.vitest) {
       expect(readPlan({ Plan: { "Node Type": "Seq Scan" } })).toBeNull();
     });
 
+    it("refuses a node without what every node has", () => {
+      for (const key of ["Node Type", "Plan Rows", "Total Cost"]) {
+        const { [key]: _, ...rest } = scan as Record<string, unknown>;
+        expect(readPlan({ Plan: rest }), key).toBeNull();
+        expect(readPlan({ Plan: { ...scan, Plans: [scan, rest] } }), key).toBeNull();
+      }
+      for (const Plan of [null, "Seq Scan", [scan], undefined]) {
+        expect(readPlan({ Plan })).toBeNull();
+      }
+      expect(readPlan(null)).toBeNull();
+    });
+
+    it("names what a node reads, and the alias only when it says something else", () => {
+      const reads = (rest: Record<string, unknown>) =>
+        readPlan({ Plan: { "Node Type": "Scan", "Plan Rows": 1, "Total Cost": 1, ...rest } })?.root
+          .target;
+
+      expect(reads({ "CTE Name": "recent", Alias: "recent" })).toBe("recent");
+      expect(reads({ "CTE Name": "recent", Alias: "r" })).toBe("recent r");
+      expect(reads({ "Function Name": "generate_series", Alias: "g" })).toBe("generate_series g");
+      expect(reads({ "Relation Name": "orders", Schema: "public", Alias: "orders" })).toBe(
+        "public.orders",
+      );
+      expect(reads({ "Relation Name": "orders" })).toBe("orders");
+      expect(reads({ "Index Name": "orders_pkey" })).toBe("orders_pkey");
+      expect(reads({ Alias: "nothing" })).toBeNull();
+    });
+
     it("refuses a plan with a child, a time or a setting of the wrong kind", () => {
       expect(readPlan({ Plan: { ...scan, Plans: [{ "Node Type": "Hash" }] } })).toBeNull();
       expect(readPlan({ Plan: scan, "Execution Time": "1.2" })).toBeNull();
@@ -394,6 +422,16 @@ if (import.meta.vitest) {
       });
 
       expect(selfTimes(plan?.root)).toEqual([0.1, 206.2]);
+    });
+
+    it("has none for a node that was not measured, and zero for one that never ran", () => {
+      const { "Actual Total Time": _, ...untimed } = ran("Seq Scan", 1, 2);
+      expect(readPlan({ Plan: untimed })?.root.actual?.totalMs).toBe(0);
+      expect(readPlan({ Plan: ran("Seq Scan", 5, 0) })?.root.actual?.totalMs).toBe(0);
+      const { "Actual Loops": __, ...unlooped } = ran("Seq Scan", 1, 1);
+      expect(readPlan({ Plan: unlooped })?.root.actual).toBeNull();
+      const { "Actual Rows": ___, ...uncounted } = ran("Seq Scan", 1, 1);
+      expect(readPlan({ Plan: uncounted })?.root.actual).toBeNull();
     });
 
     it("counts a SubPlan over all the rows it was run for", () => {
@@ -421,23 +459,26 @@ if (import.meta.vitest) {
       expect(selfTimes(plan?.root)).toEqual([0.1, 159.6, 0, 0, 0]);
     });
 
-    it("reads a parallel node's time as the wall clock saw it, not the processes' sum", () => {
-      const plan = readPlan({
-        Plan: ran("Gather", 2.5, 1, {
-          "Workers Launched": 2,
-          Plans: [
-            ran("Aggregate", 0.5, 3, { Plans: [ran("Seq Scan", 0.32, 3)] }),
-            ran("Seq Scan", 0.8, 1, { "Subplan Name": "InitPlan 1" }),
-          ],
-        }),
-      });
+    it.each(["Gather", "Gather Merge"])(
+      "reads the time under a %s as the wall clock saw it, not the processes' sum",
+      (gather) => {
+        const plan = readPlan({
+          Plan: ran(gather, 2.5, 1, {
+            "Workers Launched": 2,
+            Plans: [
+              ran("Aggregate", 0.5, 3, { Plans: [ran("Seq Scan", 0.32, 3)] }),
+              ran("Seq Scan", 0.8, 1, { "Subplan Name": "InitPlan 1" }),
+            ],
+          }),
+        });
 
-      const [aggregate, alone] = plan?.root.children ?? [];
-      expect(aggregate?.actual?.totalMs).toBeCloseTo(0.5);
-      expect(aggregate?.actual?.selfMs).toBeCloseTo(0.18);
-      // One process ran it, so its one loop is all it took.
-      expect(alone?.actual?.totalMs).toBeCloseTo(0.8);
-    });
+        const [aggregate, alone] = plan?.root.children ?? [];
+        expect(aggregate?.actual?.totalMs).toBeCloseTo(0.5);
+        expect(aggregate?.actual?.selfMs).toBeCloseTo(0.18);
+        // One process ran it, so its one loop is all it took.
+        expect(alone?.actual?.totalMs).toBeCloseTo(0.8);
+      },
+    );
 
     it("keeps a node from going below none when an InitPlan is counted twice", () => {
       const plan = readPlan({
@@ -481,6 +522,10 @@ if (import.meta.vitest) {
       expect(labels({ "Lossy Heap Blocks": 3 })).toEqual(["Lossy bitmap"]);
       expect(labels({ "Workers Planned": 4, "Workers Launched": 1 })).toEqual(["1 of 4 workers"]);
       expect(labels({ "Sort Space Type": "Memory", "Hash Batches": 1 })).toEqual([]);
+      expect(labels({ "HashAgg Batches": 1 })).toEqual([]);
+      expect(labels({ "Workers Planned": 2, "Workers Launched": 2 })).toEqual([]);
+      // An estimate plans workers and launches none.
+      expect(labels({ "Workers Planned": 2 })).toEqual([]);
     });
 
     it("flags a filter that throws most rows away, once there are enough of them", () => {
@@ -494,7 +539,9 @@ if (import.meta.vitest) {
 
       // The demo database's `orders` filtered to the last 90 days.
       expect(labels(7236, 764)).toEqual(["Filter discarded 90%"]);
-      expect(labels(700, 80)).toEqual([]);
+      expect(labels(900, 100)).toEqual([]);
+      expect(labels(999, 0)).toEqual([]);
+      expect(labels(1000, 0)).toEqual(["Filter discarded 100%"]);
       expect(labels(100, 1, 20)).toEqual(["Filter discarded 99%"]);
       expect(labels(5000, 5000)).toEqual([]);
     });

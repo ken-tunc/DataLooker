@@ -153,8 +153,10 @@ pub(super) fn canonical(kind: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use proptest::prelude::*;
     use serde_json::json;
+
+    use super::*;
 
     #[test]
     fn a_timestamp_is_written_as_a_time_rather_than_as_seconds() {
@@ -226,6 +228,16 @@ mod tests {
             decode(Some(&cell(many_digits)), &column),
             json!(many_digits)
         );
+    }
+
+    #[test]
+    fn a_timestamp_s_cell_is_read_and_one_that_is_no_number_is_passed_on() {
+        let at = |text: &str| scalar(&json!(text), "TIMESTAMP");
+
+        assert_eq!(at("1735812000.0"), json!("2025-01-02 10:00:00.0 +00:00:00"));
+        for odd in ["", "soon", "1.5x"] {
+            assert_eq!(at(odd), json!(odd));
+        }
     }
 
     #[test]
@@ -302,5 +314,24 @@ mod tests {
         assert!(holds_instants(&many("ats", "TIMESTAMP")));
         assert!(!holds_instants(&field("wall", "DATETIME")));
         assert!(!holds_instants(&field("day", "DATE")));
+    }
+
+    proptest! {
+        #[test]
+        fn a_timestamp_keeps_every_microsecond_however_it_is_written(
+            // From year 1 to 9999, all BigQuery holds.
+            micros in -62_135_596_800_000_000i64..=253_402_300_799_999_999,
+            point in 0usize..=16,
+        ) {
+            let sign = if micros < 0 { "-" } else { "" };
+            let digits = format!("{:017}", micros.unsigned_abs());
+            let (whole, fraction) = digits.split_at(digits.len() - point);
+            let exponent = point as i32 - 6;
+            let at = time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(micros) * 1000);
+            prop_assert_eq!(
+                timestamp(&format!("{sign}{whole}.{fraction}E{exponent}")),
+                Some(at.unwrap().to_string())
+            );
+        }
     }
 }

@@ -454,6 +454,7 @@ export function treeRows(
 
 if (import.meta.vitest) {
   const { describe, expect, it } = import.meta.vitest;
+  const fc = await import("fast-check");
 
   const tree: SchemaTree = {
     schemas: [
@@ -747,6 +748,88 @@ if (import.meta.vitest) {
       ).toMatchObject({ text: "Indexes: denied" });
     });
 
+    it("filters what the folders hold by name, and keeps the rest out", () => {
+      const nothing = { comment: null };
+      const mixed: SchemaTree = {
+        schemas: [
+          {
+            name: "public",
+            tables: [
+              { name: "keep_table", kind: "table", ...nothing },
+              { name: "other_table", kind: "table", ...nothing },
+            ],
+            routines: [
+              { name: "keep_routine", kind: "function", arguments: "", ...nothing },
+              { name: "other_routine", kind: "function", arguments: "", ...nothing },
+            ],
+            sequences: [
+              { name: "keep_seq", last_value: "7", owned_by: "people.id", ...nothing },
+              { name: "other_seq", last_value: null, owned_by: null, ...nothing },
+            ],
+            types: [
+              { name: "keep_type", kind: "enum", base: null, members: [], ...nothing },
+              { name: "other_type", kind: "enum", base: null, members: [], ...nothing },
+            ],
+          },
+        ],
+      };
+      const rows = treeRows(mixed, new Set(), "keep", read);
+
+      expect(rows.map((row) => ("name" in row ? row.name : "title" in row && row.title))).toEqual([
+        "public",
+        "Routines",
+        "keep_routine",
+        "Sequences",
+        "keep_seq",
+        "Types",
+        "keep_type",
+        "keep_table",
+      ]);
+      expect(rows[4]).toMatchObject({ kind: "sequence", lastValue: "7", ownedBy: "people.id" });
+    });
+
+    it("tells apart rows of one name, whatever kind each is", () => {
+      const one = { name: "x", comment: null };
+      const same: SchemaTree = {
+        schemas: [
+          {
+            name: "x",
+            tables: [{ ...one, kind: "table" }],
+            routines: [{ ...one, kind: "function", arguments: "" }],
+            sequences: [{ ...one, last_value: null, owned_by: null }],
+            types: [
+              { ...one, kind: "enum", base: null, members: [{ name: "x", data_type: null }] },
+            ],
+          },
+        ],
+      };
+      const open = new Set([
+        schemaRowId("x"),
+        tableRowId("x", "x"),
+        typeRowId("x", "x"),
+        indexesRowId("x", "x"),
+        ...["routines", "sequences", "types"].map((folder) => folderRowId("x", folder)),
+      ]);
+      const index = { name: "x", method: "btree", keys: "x", condition: null, valid: true };
+      const rows = treeRows(
+        same,
+        open,
+        "",
+        () => ({
+          status: "read",
+          columns: [{ name: "x", data_type: "text", nullable: true, comment: null }],
+        }),
+        () => ({
+          status: "read",
+          indexes: [{ ...index, unique: false, primary: false, bytes: 0 }],
+        }),
+      );
+
+      expect(rows).toHaveLength(12);
+      expect(new Set(ids(rows)).size).toBe(rows.length);
+      expect(openTables(open)).toEqual([{ schema: "x", table: "x" }]);
+    });
+
     it("tells overloads apart", () => {
       const overloaded: SchemaTree = {
         schemas: [
@@ -836,6 +919,28 @@ if (import.meta.vitest) {
       expect(shardPrefix("events_20250229")).toBeNull();
       expect(shardPrefix("events_00990101")).toBeNull();
       expect(shardPrefix("events_20240229")).toBe("events");
+    });
+  });
+
+  describe("shardPrefix, for any eight digits", () => {
+    it("takes the days the calendar has, and no other number", async () => {
+      // Near a calendar's edges, where a date rolls over into another.
+      const digits = fc.tuple(
+        fc.integer({ min: 0, max: 9999 }),
+        fc.integer({ min: 0, max: 13 }),
+        fc.integer({ min: 0, max: 32 }),
+      );
+      const leap = (year: number) => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+      await fc.assert(
+        fc.property(digits, ([year, month, day]) => {
+          const long = [31, leap(year) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+          const real = year >= 1000 && day >= 1 && day <= (long[month - 1] ?? 0);
+          const written = [year, month, day].map((part, at) =>
+            String(part).padStart(at === 0 ? 4 : 2, "0"),
+          );
+          expect(shardPrefix(`events_${written.join("")}`)).toBe(real ? "events" : null);
+        }),
+      );
     });
   });
 

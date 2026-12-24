@@ -103,6 +103,7 @@ export function rowsInTimeZone({ columns, rows }: QueryResult, timeZone: string)
 
 if (import.meta.vitest) {
   const { describe, expect, it } = import.meta.vitest;
+  const fc = await import("fast-check");
 
   describe("formatCell", () => {
     it("shows NULL for a missing value", () => {
@@ -183,6 +184,69 @@ if (import.meta.vitest) {
         expect(inTimeZone(value, "Asia/Tokyo")).toBe(value);
       }
       expect(inTimeZone(sent, "Mars/Olympus_Mons")).toBe(sent);
+    });
+  });
+
+  describe("inTimeZone, for any point", () => {
+    const zones = ["UTC", "Asia/Tokyo", "Asia/Kathmandu", "America/St_Johns", "Pacific/Apia"];
+    const sent = (at: Date) => at.toISOString().replace("T", " ").replace("Z", " +00:00:00");
+
+    it("names the same instant in every zone", async () => {
+      // Until 1972 Liberia's offset had seconds, which `Date` does not read.
+      const point = fc.date({
+        min: new Date("1973-01-01T00:00:00Z"),
+        max: new Date("9998-12-31T00:00:00Z"),
+        noInvalidDate: true,
+      });
+      await fc.assert(
+        fc.property(point, fc.constantFrom(...zones), (at, zone) => {
+          const [date, time] = String(inTimeZone(sent(at), zone)).split(" ");
+          const iso = `${date}T${time}`.replace(/([+-]\d{2})$/, "$1:00");
+          expect(new Date(iso).getTime()).toBe(at.getTime());
+        }),
+      );
+    });
+
+    it("reads any offset a point was sent with", () => {
+      expect(inTimeZone("2025-01-02 10:00:00.0 -03:30:20", "UTC")).toBe("2025-01-02 13:30:20+00");
+    });
+
+    it("leaves a point that falls outside years 1 to 9999 in the zone as it came", () => {
+      const first = "0001-01-01 0:00:00.0 +00:00:00";
+      const last = "9999-12-31 23:00:00.0 +00:00:00";
+      expect(inTimeZone(first, "UTC")).toBe("0001-01-01 00:00:00+00");
+      expect(inTimeZone(first, "America/New_York")).toBe(first);
+      expect(inTimeZone(last, "UTC")).toBe("9999-12-31 23:00:00+00");
+      expect(inTimeZone(last, "Asia/Tokyo")).toBe(last);
+    });
+
+    it("drops the zeros at the end of a fraction and no others", () => {
+      expect(inTimeZone("2025-01-02 1:00:00.10500 +00:00:00", "UTC")).toBe(
+        "2025-01-02 01:00:00.105+00",
+      );
+    });
+
+    it("leaves text that only holds a point as it came", () => {
+      const point = "2025-01-02 1:00:00.0 +00:00:00";
+      for (const text of [`at ${point}`, `${point} or so`]) {
+        expect(inTimeZone(text, "Asia/Tokyo")).toBe(text);
+      }
+    });
+  });
+
+  describe("rowsInTimeZone", () => {
+    it("moves the columns that hold points, and no other", () => {
+      const point = "2025-01-02 1:00:00.0 +00:00:00";
+      const result: QueryResult = {
+        columns: [
+          { name: "at", type_name: "TIMESTAMPTZ", instant: true },
+          { name: "note", type_name: "TEXT", instant: false },
+        ],
+        rows: [[point, point]],
+        truncated: false,
+        elapsed_ms: 1,
+      };
+      expect(rowsInTimeZone(result, "Asia/Tokyo")).toEqual([["2025-01-02 10:00:00+09", point]]);
     });
   });
 }

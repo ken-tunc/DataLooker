@@ -137,7 +137,20 @@ DATALOOKER_TEST_BQ_PROJECT=my-project cargo test bigquery
 `DATALOOKER_TEST_BQ_CREDENTIALS=gcloud` reaches it as gcloud's active account instead, or
 as `DATALOOKER_TEST_BQ_ACCOUNT` when that is set.
 
-`--coverage` (frontend) and `cargo llvm-cov` (backend) report coverage.
+`--coverage` (frontend) and `cargo llvm-cov` (backend) report coverage. What a test would
+not notice, though it runs the line, is found by breaking the lines a branch changed:
+
+```sh
+cargo install --locked cargo-mutants  # once, for the backend
+scripts/mutants.sh frontend
+scripts/mutants.sh backend            # minutes to build, then seconds a change
+```
+
+Each change no test noticed is listed, and CI lists them in a pull request's job summary.
+`vp exec stryker run` breaks the whole frontend.
+
+A property test draws its values at random. To draw more than a run of the tests does, set
+`PROPTEST_CASES=20000` for `cargo test`.
 
 ### Building the app
 

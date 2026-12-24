@@ -115,6 +115,10 @@ fn utf16(sql: &str, offset: usize) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+
     use super::*;
 
     fn statements(sql: &str) -> Vec<&str> {
@@ -190,5 +194,59 @@ mod tests {
                 StatementSpan { start: 13, end: 21 }
             ]
         );
+    }
+
+    proptest! {
+        #[test]
+        fn statements_put_together_come_apart_again(
+            parts in vec(
+                (
+                    select(vec![
+                        "SELECT 1",
+                        "SELECT ';' AS \"a;b\"",
+                        "SELECT '🙂' -- a;\n, 2",
+                        "DO $$ BEGIN PERFORM 1; END $$",
+                        "UPDATE t SET a = 1 /* ; */ WHERE b",
+                    ]),
+                    select(vec![";", " ;\n", ";;", "; "]),
+                ),
+                0..6,
+            ),
+            // Text that does not parse is split by its semicolons instead.
+            unfinished in select(vec!["", "SELECT * FROM"]),
+        ) {
+            let text: String = parts.iter().map(|(sql, end)| format!("{sql}{end}")).collect();
+            let expected: Vec<&str> = parts
+                .iter()
+                .map(|(sql, _)| *sql)
+                .chain((!unfinished.is_empty()).then_some(unfinished))
+                .collect();
+            let text = text + unfinished;
+            prop_assert_eq!(statements(&text), expected);
+        }
+
+        #[test]
+        fn no_code_is_left_out_of_every_statement(
+            pieces in vec(
+                select(vec!["SELECT", "1", "'a;b'", "--", "/* ; */", ";", "\n", " ", "é", "FROM"]),
+                0..12,
+            )
+        ) {
+            let sql = pieces.join(" ");
+            let found = split(&sql);
+            for pair in found.windows(2) {
+                prop_assert!(pair[0].end <= pair[1].start);
+            }
+            for token in pg_query::scan(&sql).unwrap().tokens {
+                let code = ![Token::SqlComment, Token::CComment, Token::Ascii59]
+                    .map(|token| token as i32)
+                    .contains(&token.token);
+                let (start, end) = (token.start as usize, token.end as usize);
+                prop_assert!(
+                    !code || found.iter().any(|range| range.start <= start && end <= range.end),
+                    "{:?} in {:?}", &sql[start..end], sql
+                );
+            }
+        }
     }
 }

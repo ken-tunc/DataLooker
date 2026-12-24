@@ -192,6 +192,7 @@ export function formValuesFrom(record: ConnectionRecord, mode: FormMode): Connec
 
 if (import.meta.vitest) {
   const { describe, expect, it } = import.meta.vitest;
+  const fc = await import("fast-check");
 
   const record: ConnectionRecord = {
     id: "id-1",
@@ -342,6 +343,16 @@ if (import.meta.vitest) {
         label: "Label is required",
         database: "Database is required",
       });
+      const host = parseConnectionForm({ ...valid, host: " ", username: "" }, "new", null);
+      expect(!host.ok && host.errors).toEqual({
+        host: "Host is required",
+        username: "Username is required",
+      });
+      const warehouse = parseConnectionForm({ ...bq, project: "", location: " " }, "new", null);
+      expect(!warehouse.ok && warehouse.errors).toEqual({
+        project: "Project is required",
+        location: "Location is required",
+      });
     });
 
     it("sends a command of nothing at all as no command", () => {
@@ -371,6 +382,17 @@ if (import.meta.vitest) {
       expect(blank.ok && blank.input.agent_scan_limit).toBeNull();
     });
 
+    it("saves any limit again as the bytes it was, when nothing was typed", async () => {
+      const bytes = fc.integer({ min: 1, max: Number.MAX_SAFE_INTEGER });
+      await fc.assert(
+        fc.property(bytes, (limit) => {
+          const { agentScanLimit } = formValuesFrom({ ...record, agent_scan_limit: limit }, "edit");
+          const result = parseConnectionForm({ ...bq, agentScanLimit }, "new", null);
+          expect(result.ok && result.input.agent_scan_limit).toBe(limit);
+        }),
+      );
+    });
+
     it.each(["0", "-1", "ten", "1e300"])("rejects the limit %o", (agentScanLimit) => {
       const result = parseConnectionForm({ ...bq, agentScanLimit }, "new", null);
       expect(!result.ok && result.errors.agentScanLimit).toBeTruthy();
@@ -381,7 +403,12 @@ if (import.meta.vitest) {
       expect(result.ok && result.input.agent_scan_limit).toBeNull();
     });
 
-    it.each(["0", "70000", "abc", ""])("rejects the port %o", (port) => {
+    it.each([" 1 ", "65535"])("accepts the port %o", (port) => {
+      const result = parseConnectionForm({ ...valid, port }, "new", null);
+      expect(result.ok && result.input.config).toMatchObject({ port: Number(port) });
+    });
+
+    it.each(["0", "65536", "abc", "", "1a", "a1", "5432.5"])("rejects the port %o", (port) => {
       const result = parseConnectionForm({ ...valid, port }, "new", null);
       expect(!result.ok && result.errors.port).toBeTruthy();
     });

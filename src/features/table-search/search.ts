@@ -126,6 +126,7 @@ export function highlight(
 
 if (import.meta.vitest) {
   const { describe, expect, it } = import.meta.vitest;
+  const fc = await import("fast-check");
 
   const table = (name: string) => ({
     name,
@@ -219,6 +220,80 @@ if (import.meta.vitest) {
 
     it("leaves a name nothing matched in one piece", () => {
       expect(highlight("people", [])).toEqual([{ text: "people", matched: false }]);
+    });
+  });
+
+  describe("the order of what was found", () => {
+    const among = (query: string, ...tables: string[]) => {
+      const schema = { name: "s", sequences: [], types: [], routines: [] };
+      const found = searchTables({ schemas: [{ ...schema, tables: tables.map(table) }] }, query);
+      return found.map((match) => match.table);
+    };
+
+    it("puts letters that follow each other before the same letters apart", () => {
+      expect(among("ab", "xaxb", "xxab")).toEqual(["xxab", "xaxb"]);
+    });
+
+    it("puts letters that start a word before the same letters inside one", () => {
+      // Without the word the shorter name would come first.
+      expect(among("b", "aab", "aa_b")).toEqual(["aa_b", "aab"]);
+      expect(among("b", "xb", "bxx")).toEqual(["bxx", "xb"]);
+      expect(among("ab", "xaxxb", "a_bxx")).toEqual(["a_bxx", "xaxxb"]);
+    });
+
+    it("puts a match in the table's name before one in its schema's", () => {
+      const bare = { sequences: [], types: [], routines: [] };
+      const tree = {
+        schemas: [
+          { ...bare, name: "log", tables: [table("a")] },
+          { ...bare, name: "a", tables: [table("xlog")] },
+        ],
+      };
+      expect(names(searchTables(tree, "og"))).toEqual(["a.xlog", "log.a"]);
+    });
+
+    it("puts the shorter of two equal matches first, then goes by name", () => {
+      expect(among("log", "log_old", "logs", "loga")).toEqual(["loga", "logs", "log_old"]);
+    });
+
+    it("marks the place that scores best, not the first there is", () => {
+      const tree = {
+        schemas: [
+          { name: "s", sequences: [], types: [], routines: [], tables: [table("xo_r_order")] },
+        ],
+      };
+      expect(searchTables(tree, "or")[0]?.hits).toEqual([7, 8]);
+    });
+  });
+
+  describe("for any query", () => {
+    const name = fc.string({
+      unit: fc.constantFrom("a", "b", "_", "C"),
+      minLength: 1,
+      maxLength: 8,
+    });
+
+    it("finds the tables that hold its letters in order, and marks those letters", async () => {
+      await fc.assert(
+        fc.property(fc.uniqueArray(name, { maxLength: 5 }), name, (tables, query) => {
+          const schema = { name: "s", sequences: [], types: [], routines: [] };
+          const found = searchTables(
+            { schemas: [{ ...schema, tables: tables.map(table) }] },
+            query,
+          );
+          const holds = new RegExp(query.split("").join(".*"), "i");
+          expect(found.map((match) => match.table).sort()).toEqual(
+            tables.filter((table) => holds.test(table)).sort(),
+          );
+          for (const { schema, table, hits } of found) {
+            const text = `${schema}.${table}`;
+            const parts = highlight(text, hits);
+            expect(parts.map((part) => part.text).join("")).toBe(text);
+            const marked = parts.filter((part) => part.matched).map((part) => part.text);
+            expect(marked.join("").toLowerCase()).toBe(query.toLowerCase());
+          }
+        }),
+      );
     });
   });
 }

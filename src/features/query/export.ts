@@ -120,6 +120,7 @@ function arrayLiteral(items: unknown[], json: boolean): string {
 
 if (import.meta.vitest) {
   const { describe, expect, it } = import.meta.vitest;
+  const fc = await import("fast-check");
 
   const column = (name: string, type_name = "TEXT"): QueryColumn => ({
     name,
@@ -246,6 +247,72 @@ if (import.meta.vitest) {
         rows: [["9007199254740993", "(Tokyo,100)"]],
       };
       expect(toInsert(target, block)).toContain(`  ('9007199254740993', '(Tokyo,100)');`);
+    });
+  });
+
+  describe("toCsv and toTsv, for any cells", () => {
+    /** As RFC 4180 has a reader take a file apart. */
+    function parse(text: string, separator: string): string[][] {
+      const rows: string[][] = [[]];
+      let field = "";
+      let at = 0;
+      while (at <= text.length) {
+        const char = text[at];
+        if (field === "" && char === '"') {
+          for (at += 1; text[at] !== '"' || text[at + 1] === '"'; at += 1) {
+            field += text[at];
+            if (text[at] === '"') at += 1;
+          }
+          at += 1;
+        } else if (char === separator || char === "\n" || char === undefined) {
+          rows.at(-1)?.push(field);
+          if (char === "\n") rows.push([]);
+          field = "";
+          at += 1;
+        } else {
+          field += char;
+          at += 1;
+        }
+      }
+      return rows;
+    }
+
+    const cell = fc.string({ unit: fc.constantFrom("a", '"', ",", "\t", "\n", "\r", " ", "é") });
+    const rows = fc.array(fc.tuple(cell, cell), { maxLength: 4 });
+
+    it("reads back as the cells that were copied", async () => {
+      await fc.assert(
+        fc.property(rows, (cells) => {
+          const block = { columns: [column("a"), column('b "c"')], rows: cells };
+          const expected = [["a", 'b "c"'], ...cells];
+          expect(parse(toCsv(block), ",")).toEqual(expected);
+          expect(parse(toTsv(block, true), "\t")).toEqual(expected);
+        }),
+      );
+    });
+  });
+
+  describe("toJson, for any names", () => {
+    it("keeps every column under a name of its own", async () => {
+      const name = fc.constantFrom("id", "id_2", "id_3", "n");
+      await fc.assert(
+        fc.property(fc.array(name, { maxLength: 6 }), (names) => {
+          const row = names.map((_, at) => at);
+          const [object] = JSON.parse(
+            toJson({ columns: names.map((n) => column(n)), rows: [row] }),
+          ) as [Record<string, number>];
+          expect(new Set(Object.values(object))).toEqual(new Set(row));
+        }),
+      );
+    });
+  });
+
+  describe("literal", () => {
+    it("writes a JSON column's text as a document, and a type named like one as text", () => {
+      expect(literal("a", "json")).toBe(`'"a"'`);
+      expect(literal("a", "JSONB")).toBe(`'"a"'`);
+      expect(literal("a", "my_json")).toBe("'a'");
+      expect(literal("a", "jsonb_view")).toBe("'a'");
     });
   });
 }

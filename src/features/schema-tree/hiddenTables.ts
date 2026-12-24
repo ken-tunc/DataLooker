@@ -76,6 +76,7 @@ export function hideTables(
 
 if (import.meta.vitest) {
   const { describe, expect, it } = import.meta.vitest;
+  const fc = await import("fast-check");
 
   const schema = (name: string, ...tables: string[]): SchemaTree["schemas"][number] => ({
     name,
@@ -149,6 +150,46 @@ if (import.meta.vitest) {
       const result = hideTables(tree, "*");
       expect(result.tree.schemas.map(({ name }) => name)).toEqual(["empty", "kept"]);
       expect(result.hidden).toBe(3);
+    });
+  });
+
+  describe("hideTables, for any pattern", () => {
+    /** The same question answered the slow way, by trying every place a `*` could end. */
+    function matches(pattern: string, name: string): boolean {
+      if (pattern === "") return name === "";
+      if (pattern[0] === "*") {
+        return matches(pattern.slice(1), name) || (name !== "" && matches(pattern, name.slice(1)));
+      }
+      const fits = name !== "" && (pattern[0] === "?" || pattern[0] === name[0]);
+      return fits && matches(pattern.slice(1), name.slice(1));
+    }
+
+    it("hides what the pattern matches and nothing else", async () => {
+      const pattern = fc.string({
+        unit: fc.constantFrom("a", "b", "*", "?", "+", "$"),
+        minLength: 1,
+        maxLength: 8,
+      });
+      const name = fc.string({ unit: fc.constantFrom("a", "b", "+", "$"), maxLength: 8 });
+      await fc.assert(
+        fc.property(pattern, name, (written, table) => {
+          expect(left(written, table)).toEqual(matches(written, table) ? [] : [table]);
+        }),
+        { numRuns: 1_000 },
+      );
+    });
+
+    it("keeps a schema that holds anything besides the tables it hid", () => {
+      const comment = null;
+      const others: Partial<SchemaTree["schemas"][number]>[] = [
+        { routines: [{ name: "f", kind: "function", arguments: "", comment }] },
+        { sequences: [{ name: "ids", last_value: null, owned_by: null, comment }] },
+        { types: [{ name: "mood", kind: "enum", labels: [], attributes: [], comment }] },
+      ] as Partial<SchemaTree["schemas"][number]>[];
+      for (const other of others) {
+        const tree = { schemas: [{ ...schema("kept", "a"), ...other }] };
+        expect(hideTables(tree, "*").tree.schemas.map(({ name }) => name)).toEqual(["kept"]);
+      }
     });
   });
 }

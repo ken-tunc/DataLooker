@@ -194,6 +194,7 @@ function compareOthers(a: number | string, b: number | string): number {
 
 if (import.meta.vitest) {
   const { describe, expect, it } = import.meta.vitest;
+  const fc = await import("fast-check");
 
   /** The values of one column, sorted. */
   function sorted(type_name: string, values: unknown[], descending = false): unknown[] {
@@ -303,6 +304,8 @@ if (import.meta.vitest) {
         "0-0 31 0:0:0",
       ];
       expect(sorted("INTERVAL", [...inOrder].reverse())).toEqual(inOrder);
+      const clocks = ["0-0 0 0:0:1", "0-0 0 0:0:2", "0-0 0 0:1:0", "0-0 0 0:2:0", "0-0 0 1:0:0"];
+      expect(sorted("INTERVAL", [...clocks].reverse())).toEqual(clocks);
       // As long as each other, so they stay as they came.
       const equal = ["0-0 30 0:0:0", "0-1 0 0:0:0", "0-0 0 720:0:0"];
       expect(sorted("INTERVAL", equal)).toEqual(equal);
@@ -367,6 +370,120 @@ if (import.meta.vitest) {
 
     it("finds nothing when nothing is looked for", () => {
       expect(holdsText("Ada", "")).toBe(false);
+    });
+  });
+
+  describe("sortedOrder, for any values", () => {
+    const digits = (max: number) => fc.stringMatching(new RegExp(`^[0-9]{1,${max}}$`));
+    const decimal = fc
+      .tuple(fc.boolean(), digits(25), fc.option(digits(25)))
+      .map(([negative, whole, fraction]) => ({
+        text: `${negative ? "-" : ""}${whole}${fraction === null ? "" : `.${fraction}`}`,
+        exact: BigInt(whole + (fraction ?? "").padEnd(25, "0")) * (negative ? -1n : 1n),
+      }));
+
+    it("orders numbers by their exact value, equal ones as they came", async () => {
+      // Drawn from a few, so that a list often holds one value twice.
+      const numbers = fc
+        .uniqueArray(decimal, { minLength: 1, maxLength: 6 })
+        .chain((few) => fc.array(fc.constantFrom(...few), { maxLength: 12 }));
+      await fc.assert(
+        fc.property(numbers, fc.boolean(), (values, descending) => {
+          const expected = values
+            .map((value, at) => ({ ...value, at }))
+            .sort((a, b) => {
+              const order = a.exact < b.exact ? -1 : a.exact > b.exact ? 1 : 0;
+              return (descending ? -order : order) || a.at - b.at;
+            });
+          for (const type of ["NUMERIC", "BIGNUMERIC"]) {
+            expect(
+              sorted(
+                type,
+                values.map(({ text }) => text),
+                descending,
+              ),
+            ).toEqual(expected.map(({ text }) => text));
+          }
+        }),
+      );
+    });
+
+    it("orders intervals by their length", async () => {
+      type Interval = { months: number; days: number; seconds: number; millis: number };
+      const interval = fc.record<Interval>({
+        months: fc.integer({ min: -30, max: 30 }),
+        days: fc.integer({ min: -100, max: 100 }),
+        seconds: fc.integer({ min: -100_000, max: 100_000 }),
+        millis: fc.integer({ min: 0, max: 999 }),
+      });
+      const write = ({ months, days, seconds, millis }: Interval) => {
+        const [m, s] = [Math.abs(months), Math.abs(seconds)];
+        const clock = `${Math.floor(s / 3600)}:${Math.floor(s / 60) % 60}:${s % 60}`;
+        const fraction = String(millis).padStart(3, "0");
+        return (
+          `${months < 0 ? "-" : ""}${Math.floor(m / 12)}-${m % 12} ${days} ` +
+          `${seconds < 0 ? "-" : ""}${clock}.${fraction}`
+        );
+      };
+      await fc.assert(
+        fc.property(fc.array(interval, { maxLength: 8 }), (values) => {
+          const lengths = new Map(
+            values.map((value) => [
+              write(value),
+              (value.months * 30 + value.days) * 86_400_000 +
+                value.seconds * 1000 +
+                (value.seconds < 0 ? -value.millis : value.millis),
+            ]),
+          );
+          const order = sorted("INTERVAL", values.map(write)).map((text) =>
+            lengths.get(text as string),
+          );
+          expect(order).toEqual([...order].sort((a, b) => (a ?? 0) - (b ?? 0)));
+        }),
+      );
+    });
+
+    it("orders every numeric type by value, and text that only holds a number as text", () => {
+      for (const type of [
+        "INT2",
+        "INT4",
+        "INT8",
+        "FLOAT4",
+        "FLOAT8",
+        "NUMERIC",
+        "INT64",
+        "FLOAT64",
+        "BIGNUMERIC",
+      ]) {
+        expect(sorted(type, ["10", "9"]), type).toEqual(["9", "10"]);
+      }
+    });
+
+    it("orders every type of time by the hour", () => {
+      for (const type of ["TIMESTAMP", "TIMESTAMPTZ", "DATETIME"]) {
+        const [nine, ten] = ["2025-01-02 9:00:00.0", "2025-01-02 10:00:00.0"];
+        expect(sorted(type, [ten, nine]), type).toEqual([nine, ten]);
+      }
+    });
+
+    it("orders a document array by its documents, for either type of document", () => {
+      for (const type of ["JSON[]", "JSONB[]"]) {
+        // Flattened, `[[2]]` would come before `[10]`.
+        expect(sorted(type, [[[2]], [10]]), type).toEqual([[10], [[2]]]);
+      }
+    });
+
+    it("puts a NULL inside an array after a value, wherever each came from", () => {
+      expect(sorted("INT4[]", [[null], [-1], [null, 1], [0]])).toEqual([
+        [-1],
+        [0],
+        [null],
+        [null, 1],
+      ]);
+    });
+
+    it("puts a document's numbers before its text, whichever came first", () => {
+      expect(sorted("JSONB", ["a", 2, "10", 1])).toEqual([1, 2, "10", "a"]);
     });
   });
 }

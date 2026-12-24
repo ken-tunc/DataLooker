@@ -67,6 +67,10 @@ fn invalid(what: &str) -> io::Error {
 
 #[cfg(test)]
 mod tests {
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+    use proptest::sample::Index;
+
     use super::*;
 
     fn framed(body: &str) -> Vec<u8> {
@@ -131,5 +135,48 @@ mod tests {
         assert!(reading(b"Content-Length: 99999999999\r\n\r\n{}")
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn holds_a_message_of_sixteen_mebibytes_and_none_longer() {
+        let most = "x".repeat(16 * 1024 * 1024);
+
+        assert!(reading(&framed(&most)).await.unwrap() == Some(most));
+        assert!(reading(b"Content-Length: 16777217\r\n\r\n")
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("16777217 bytes"));
+    }
+
+    proptest! {
+        #[test]
+        fn what_is_written_is_read_back_and_a_cut_is_noticed(
+            messages in vec("(?s).+", 1..4), cut in any::<Index>()
+        ) {
+            let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+            runtime.block_on(async {
+                let mut bytes = Vec::new();
+                let mut ends = vec![0];
+                for message in &messages {
+                    write(&mut bytes, message).await.unwrap();
+                    ends.push(bytes.len());
+                }
+                let cut = cut.index(bytes.len() + 1);
+
+                let mut stream = &bytes[..cut];
+                let mut read_back = Vec::new();
+                let last = loop {
+                    match read(&mut stream).await {
+                        Ok(Some(message)) => read_back.push(message),
+                        last => break last,
+                    }
+                };
+                let whole = ends[1..].iter().filter(|end| **end <= cut).count();
+                prop_assert_eq!(&read_back, &messages[..whole]);
+                prop_assert_eq!(last.is_ok(), ends.contains(&cut));
+                Ok(())
+            })?;
+        }
     }
 }
