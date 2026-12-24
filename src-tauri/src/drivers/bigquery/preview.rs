@@ -4,6 +4,7 @@ use time::{OffsetDateTime, UtcOffset};
 use tokio_util::sync::CancellationToken;
 
 use super::api::{Client, Field};
+use super::hidden::quote;
 use super::query::{self, cells};
 use super::value::{holds_instants, type_name};
 use crate::drivers::{Preview, QueryColumn, QueryResult, TablePage};
@@ -177,19 +178,6 @@ fn timestamp(at: OffsetDateTime) -> String {
         at.second(),
         at.microsecond()
     )
-}
-
-fn quote(name: &str) -> String {
-    let mut quoted = String::with_capacity(name.len() + 2);
-    quoted.push('`');
-    for c in name.chars() {
-        if c == '`' || c == '\\' {
-            quoted.push('\\');
-        }
-        quoted.push(c);
-    }
-    quoted.push('`');
-    quoted
 }
 
 #[cfg(test)]

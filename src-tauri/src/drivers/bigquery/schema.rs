@@ -1,6 +1,7 @@
 use serde_json::Value;
 
 use super::api::{self, Client, Field, Query};
+use super::hidden::quote;
 use super::query::{collect, region};
 use super::value::{canonical, repeated};
 use crate::drivers::{
@@ -210,7 +211,7 @@ fn spelled(field: &Field) -> String {
                 .as_deref()
                 .unwrap_or_default()
                 .iter()
-                .map(|inner| format!("`{}` {}", inner.name.replace('`', "\\`"), spelled(inner)))
+                .map(|inner| format!("{} {}", quote(&inner.name), spelled(inner)))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),

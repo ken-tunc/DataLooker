@@ -9,6 +9,7 @@ mod lsp;
 mod mcp;
 mod secrets;
 mod shell;
+mod sql_text;
 
 use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;

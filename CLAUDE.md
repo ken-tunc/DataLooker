@@ -29,8 +29,8 @@ in that module's doc comment, not here.
 - A test that needs a server sits in a `live` module beside the code it covers. It skips
   itself only when the server is absent; a server that answers has to work.
 - Validate with `vp check` and `vp test --run`, and in `src-tauri` with `cargo fmt
-  --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`. CI runs exactly
-  these.
+  --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`; after touching
+  `sql_text/`, `scripts/verify.sh` too. CI runs exactly these.
 - Update `README.md` and this file in the change that makes them stale.
 
 ## Toolchain
@@ -67,6 +67,24 @@ A cell crosses IPC as JSON. An integer beyond JavaScript's safe range, and a num
 more digits than a JSON number keeps, is sent as a string, because a JSON number would
 arrive rounded. A point in time is sent in UTC and moved into the connection's
 zone by the grid, so a result need not be read again to be seen in another.
+
+## Proofs
+
+What splits a statement into names, strings and comments, and what writes a value or a name
+into one, is `sql_text/`, and Verus proves it: a value stays one value, and the statement
+around it reads as it did. Tests cannot show that, since what breaks it is a combination
+nobody thought of. So anything that quotes or skips over SQL calls this module rather than
+escaping by hand.
+
+The proof is of the code that ships, not of a model beside it that could drift, which is why
+it is Verus and not Lean. The contracts are attributes behind `cfg(verus_only)`, so the app
+neither builds nor depends on Verus, and rustfmt and clippy read plain Rust. In exchange the
+module keeps to bytes, `std` and the loops Verus follows.
+
+What a proof is worth is its specification: the first half of `sql_text/proof.rs` says how
+the databases read SQL, and only a person can check that against them. Change it when a
+database reads otherwise, never to let code pass, and use no `assume`, `admit` or
+`external_body`. Verus is pinned in `scripts/verify.sh`.
 
 ## Storage
 

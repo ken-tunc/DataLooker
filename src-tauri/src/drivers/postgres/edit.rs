@@ -6,6 +6,7 @@ use sqlx::{AssertSqlSafe, Connection, PgConnection, Row};
 use crate::drivers::postgres::quote;
 use crate::drivers::postgres::transaction;
 use crate::drivers::{DriverError, RowDelete, RowInsert, RowUpdate, TableShape, TransactionState};
+use crate::sql_text::{quote_literal, Dialect};
 
 const SHAPE: &str = "
     SELECT a.attname AS column_name,
@@ -293,11 +294,9 @@ fn names_one_row(
     )))
 }
 
-/// An escape string (`E'...'`) reads the same whatever
-/// `standard_conforming_strings` is; a plain one depends on it.
 fn literal(value: &Option<String>) -> String {
     match value {
-        Some(text) => format!("E'{}'", text.replace('\\', "\\\\").replace('\'', "''")),
+        Some(text) => quote_literal(text, Dialect::Postgres),
         None => "NULL".into(),
     }
 }
@@ -487,12 +486,12 @@ mod tests {
             script,
             concat!(
                 r#"DELETE FROM "shop"."products""#,
-                r#" WHERE "id" IS NOT DISTINCT FROM E'8'::bigint AND xmin = E'4243'::xid;"#,
+                r#" WHERE "id" IS NOT DISTINCT FROM '8'::bigint AND xmin = '4243'::xid;"#,
                 "\n",
-                r#"UPDATE "shop"."products" SET "price" = E'12.50'::numeric(10,2)"#,
-                r#" WHERE "id" IS NOT DISTINCT FROM E'7'::bigint AND xmin = E'4242'::xid;"#,
+                r#"UPDATE "shop"."products" SET "price" = '12.50'::numeric(10,2)"#,
+                r#" WHERE "id" IS NOT DISTINCT FROM '7'::bigint AND xmin = '4242'::xid;"#,
                 "\n",
-                r#"INSERT INTO "shop"."products" ("name") VALUES (E'O''Brien'::text);"#,
+                r#"INSERT INTO "shop"."products" ("name") VALUES ('O''Brien'::text);"#,
             )
         );
     }
@@ -507,7 +506,7 @@ mod tests {
 
         assert_eq!(
             statement.rendered(),
-            r#"UPDATE "t" SET "a$1" = E'1'::text, "b""$2" = E'10'::text WHERE x = E'2'::text"#
+            r#"UPDATE "t" SET "a$1" = '1'::text, "b""$2" = '10'::text WHERE x = '2'::text"#
         );
     }
 

@@ -267,7 +267,7 @@ mod tests {
         let renamed = saved("UPDATE");
         assert!(
             renamed.sql.contains(
-                r#"SET "name" = E'O''Brien'::text WHERE "id" IS NOT DISTINCT FROM E'1'::integer"#
+                r#"SET "name" = 'O''Brien'::text WHERE "id" IS NOT DISTINCT FROM '1'::integer"#
             ),
             "{}",
             renamed.sql

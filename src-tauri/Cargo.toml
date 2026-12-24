@@ -63,6 +63,10 @@ uuid = { version = "1.29.3", features = ["v4"] }
 # Trades the Application Default Credentials a BigQuery connection may use for a token.
 yup-oauth2 = { version = "12", default-features = false, features = ["hyper-rustls", "ring"] }
 
+# Set only while Verus reads `sql_text`; see `verus/lib.rs`.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_only)"] }
+
 # Line tables keep file and line in a backtrace. Full debug info, for reading
 # variables in a debugger, costs a sixth of a clean dev build and much of its disk.
 [profile.dev]
