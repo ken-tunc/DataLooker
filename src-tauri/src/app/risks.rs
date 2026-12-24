@@ -32,7 +32,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::connections::SaveConnectionInput;
-    use crate::app::tests::app;
+    use crate::app::tests::{app, shop};
     use crate::drivers::Hazard;
 
     #[tokio::test]
@@ -53,21 +53,8 @@ mod tests {
         for production in [false, true] {
             let id = app
                 .save_connection(SaveConnectionInput {
-                    id: None,
-                    label: "Shop".into(),
-                    config: DriverConfig::Postgres {
-                        host: "localhost".into(),
-                        port: 5432,
-                        database: "shop".into(),
-                        username: "admin".into(),
-                    },
-                    secret: Some("secret".into()),
-                    command: None,
-                    command_while_selected: false,
-                    time_zone: None,
                     production,
-                    open_to_agents: false,
-                    agent_scan_limit: None,
+                    ..shop()
                 })
                 .await
                 .unwrap();

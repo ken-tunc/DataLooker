@@ -160,8 +160,7 @@ mod tests {
 
     use super::*;
     use crate::app::connections::SaveConnectionInput;
-    use crate::app::tests::app_reaching_postgres;
-    use crate::db::connection::DriverConfig;
+    use crate::app::tests::{app_reaching_postgres, shop};
     use crate::secrets::{InMemorySecretStore, SecretStore};
 
     /// Stands in for macOS asking the reader whether the app may read the
@@ -208,19 +207,8 @@ mod tests {
         let input = |id: Option<String>, open_to_agents| SaveConnectionInput {
             secret: id.is_none().then(|| "opensesame".into()),
             id,
-            label: "Shop".into(),
-            config: DriverConfig::Postgres {
-                host: "localhost".into(),
-                port: 1,
-                database: "shop".into(),
-                username: "reader".into(),
-            },
-            command: None,
-            command_while_selected: false,
-            production: false,
             open_to_agents,
-            agent_scan_limit: None,
-            time_zone: None,
+            ..shop()
         };
         let id = app.save_connection(input(None, true)).await.unwrap();
 

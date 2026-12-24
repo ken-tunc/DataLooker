@@ -1,28 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { ConnectionRecord } from "../../bindings/ConnectionRecord";
+import { savedPostgres } from "../../test/connections";
 import { renderApp, stubIpc } from "../../test/harness";
 import { CommandButton } from "./CommandButton";
 
 const TUNNEL = "ssh -N -L 5432:db.internal:5432 bastion";
 
-const connection: ConnectionRecord = {
-  id: "id-1",
-  label: "Local",
-  config: {
-    kind: "postgres",
-    host: "localhost",
-    port: 5432,
-    database: "datalooker",
-    username: "admin",
-  },
-  command: TUNNEL,
-  command_while_selected: false,
-  time_zone: null,
-  production: false,
-  open_to_agents: false,
-  agent_scan_limit: null,
-  created_at: "2026-09-20T00:00:00Z",
-};
+const connection: ConnectionRecord = { ...savedPostgres, command: TUNNEL };
 
 async function button(replies: Parameters<typeof stubIpc>[0] = {}) {
   const ipc = stubIpc({

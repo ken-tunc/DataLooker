@@ -40,7 +40,7 @@ function asAppError(value: unknown): AppError | null {
   return { kind, message } as AppError;
 }
 
-export function toIpcError(value: unknown): Error {
+function toIpcError(value: unknown): Error {
   const appError = asAppError(value);
   if (appError) return new IpcError(appError);
   if (value instanceof Error) return value;

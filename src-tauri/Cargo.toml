@@ -48,9 +48,6 @@ sqlx = { version = "0.9.1", default-features = false, features = [
   "postgres",
   "migrate",
   "macros",
-  "json",
-  "time",
-  "uuid",
 ] }
 tauri = { version = "2", features = ["macos-private-api"] }
 tauri-plugin-dialog = "2"

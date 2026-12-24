@@ -7,7 +7,7 @@ mod session;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-pub use session::{shell_for, GroupKill, ShellExit, ShellRun, ShellStart};
+pub use session::{login_shell, GroupKill, ShellExit, ShellRun, ShellStart};
 
 /// What is running, by connection; a connection runs one command.
 #[derive(Default)]

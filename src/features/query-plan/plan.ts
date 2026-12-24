@@ -1,5 +1,5 @@
 /** What an analyzed run measured of a node. */
-export type Measured = {
+type Measured = {
   /** Per loop, as PostgreSQL gives them. */
   rows: number;
   loops: number;
@@ -9,7 +9,7 @@ export type Measured = {
   selfMs: number;
 };
 
-export type Warning = { label: string; why: string };
+type Warning = { label: string; why: string };
 
 /** One node of a plan. */
 export type PlanNode = {

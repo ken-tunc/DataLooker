@@ -41,7 +41,7 @@ const NAME = "max-w-full shrink-0 truncate";
 const INDENTS = ["pl-2", "pl-6", "pl-10", "pl-14", "pl-18"];
 
 /** What a row can open: a table, a routine's definition, or a schema's diagram. */
-export type Openers = {
+type Openers = {
   onOpenTable: (schema: string, table: string) => void;
   onOpenRoutine: (schema: string, name: string, args: string) => void;
   /** Null where the driver has no foreign keys to draw. */

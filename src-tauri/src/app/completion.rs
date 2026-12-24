@@ -437,6 +437,7 @@ mod tests {
     /// `None`, a skip, when no project is named or no helper is built.
     async fn app_reaching_bigquery() -> Option<(App, String)> {
         use crate::app::connections::SaveConnectionInput;
+        use crate::app::tests::{app, shop};
 
         let (Ok(project), Some(_)) = (
             std::env::var("DATALOOKER_TEST_BQ_PROJECT"),
@@ -445,10 +446,9 @@ mod tests {
             eprintln!("skipping: no BigQuery project, or no analyzer, is named");
             return None;
         };
-        let app = crate::app::tests::app().await;
+        let app = app().await;
         let id = app
             .save_connection(SaveConnectionInput {
-                id: None,
                 label: "BigQuery".into(),
                 config: DriverConfig::BigQuery {
                     project_id: project,
@@ -457,12 +457,7 @@ mod tests {
                     credentials: crate::drivers::bigquery::credentials_for_tests(),
                 },
                 secret: None,
-                command: None,
-                command_while_selected: false,
-                production: false,
-                open_to_agents: false,
-                agent_scan_limit: None,
-                time_zone: None,
+                ..shop()
             })
             .await
             .expect("a connection");

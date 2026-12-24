@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import type { ConnectionRecord } from "../../bindings/ConnectionRecord";
 import type { QueryResult } from "../../bindings/QueryResult";
+import { savedPostgres } from "../../test/connections";
 import { renderApp, stubIpc } from "../../test/harness";
 import { ResultGrid } from "./ResultGrid";
 
@@ -353,16 +354,9 @@ describe("ResultGrid", () => {
     });
 
     const connection = (config: ConnectionRecord["config"]): ConnectionRecord => ({
+      ...savedPostgres,
       id: "c1",
-      label: "Local",
       config,
-      command: null,
-      command_while_selected: false,
-      time_zone: null,
-      production: false,
-      open_to_agents: false,
-      agent_scan_limit: null,
-      created_at: "2026-09-20T00:00:00Z",
     });
     const postgres = {
       kind: "postgres",

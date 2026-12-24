@@ -10,14 +10,12 @@
 
 use std::fmt::Write;
 
-use serde_json::{Number, Value};
+use serde_json::Value;
 use sqlx::postgres::{PgRow, PgTypeInfo, PgTypeKind, PgValueFormat};
 use sqlx::{Column, Row, TypeInfo, ValueRef};
 
+use crate::drivers::number;
 use crate::sql_text::quote_element;
-
-/// Beyond this, JavaScript rounds a number, so it is sent as a string.
-const SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
 #[derive(Clone, Copy)]
 enum Builtin {
@@ -151,9 +149,9 @@ fn scalar(bytes: &[u8], builtin: Builtin) -> Result<Value, String> {
         Builtin::Bool => Value::Bool(u8::from_be_bytes(exact(bytes)?) != 0),
         Builtin::Int2 => Value::Number(i16::from_be_bytes(exact(bytes)?).into()),
         Builtin::Int4 => Value::Number(i32::from_be_bytes(exact(bytes)?).into()),
-        Builtin::Int8 => i64_to_json(i64::from_be_bytes(exact(bytes)?)),
-        Builtin::Float4 => f64_to_json(f32::from_be_bytes(exact(bytes)?).into()),
-        Builtin::Float8 => f64_to_json(f64::from_be_bytes(exact(bytes)?)),
+        Builtin::Int8 => number::integer(i64::from_be_bytes(exact(bytes)?)),
+        Builtin::Float4 => number::float(f32::from_be_bytes(exact(bytes)?).into()),
+        Builtin::Float8 => number::float(f64::from_be_bytes(exact(bytes)?)),
         Builtin::Numeric => Value::String(numeric(bytes)?),
         Builtin::Text => text(bytes)?,
         Builtin::Char => Value::String(one_byte(bytes)?),
@@ -486,22 +484,6 @@ fn timestamp(micros: i64, instant: bool) -> Result<String, String> {
     Ok(out)
 }
 
-fn i64_to_json(value: i64) -> Value {
-    // `i64::MIN.abs()` has no positive i64 to be, so compare the magnitudes.
-    if value.unsigned_abs() <= SAFE_INTEGER.unsigned_abs() {
-        Value::Number(value.into())
-    } else {
-        Value::String(value.to_string())
-    }
-}
-
-fn f64_to_json(value: f64) -> Value {
-    // NaN and the infinities have no JSON number form.
-    Number::from_f64(value)
-        .map(Value::Number)
-        .unwrap_or_else(|| Value::String(value.to_string()))
-}
-
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().fold(String::from("\\x"), |mut out, byte| {
         let _ = write!(out, "{byte:02x}");
@@ -681,36 +663,6 @@ mod tests {
         }
         // The second of two elements is missing.
         assert!(array(&bytes, Builtin::Int4).is_err());
-    }
-
-    #[test]
-    fn integers_past_the_safe_range_become_strings() {
-        assert_eq!(
-            i64_to_json(SAFE_INTEGER),
-            Value::Number(SAFE_INTEGER.into())
-        );
-        assert_eq!(
-            i64_to_json(SAFE_INTEGER + 1),
-            Value::String("9007199254740992".into())
-        );
-        assert_eq!(
-            i64_to_json(-SAFE_INTEGER - 1),
-            Value::String("-9007199254740992".into())
-        );
-        assert_eq!(
-            i64_to_json(i64::MIN),
-            Value::String("-9223372036854775808".into())
-        );
-    }
-
-    #[test]
-    fn floats_without_a_json_form_become_strings() {
-        assert_eq!(
-            f64_to_json(1.5),
-            Value::Number(Number::from_f64(1.5).unwrap())
-        );
-        assert_eq!(f64_to_json(f64::NAN), Value::String("NaN".into()));
-        assert_eq!(f64_to_json(f64::INFINITY), Value::String("inf".into()));
     }
 
     /// As the server splits a number: into groups of four digits either way

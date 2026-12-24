@@ -125,38 +125,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::connections::SaveConnectionInput;
-    use crate::app::tests::app;
-    use crate::db::connection::DriverConfig;
-
-    async fn app_with_connection() -> (App, String) {
-        let app = app().await;
-        let id = app
-            .save_connection(SaveConnectionInput {
-                id: None,
-                label: "Shop".into(),
-                config: DriverConfig::Postgres {
-                    host: "localhost".into(),
-                    port: 5432,
-                    database: "shop".into(),
-                    username: "reader".into(),
-                },
-                secret: Some("opensesame".into()),
-                command: None,
-                command_while_selected: false,
-                production: false,
-                open_to_agents: true,
-                agent_scan_limit: None,
-                time_zone: None,
-            })
-            .await
-            .unwrap();
-        (app, id)
-    }
+    use crate::app::tests::app_with_shop;
 
     #[tokio::test]
     async fn tells_the_window_and_logs_it_as_handed_over() {
-        let (app, id) = app_with_connection().await;
+        let (app, id) = app_with_shop().await;
         let mut window = app.handoffs();
 
         app.hand_to_reader(&id, "DELETE FROM orders", Some("  Clean up  "))
@@ -179,7 +152,7 @@ mod tests {
 
     #[tokio::test]
     async fn names_the_tab_only_when_the_agent_did() {
-        let (app, id) = app_with_connection().await;
+        let (app, id) = app_with_shop().await;
         let mut window = app.handoffs();
 
         app.hand_to_reader(&id, "SELECT 1", Some("   "))
@@ -203,7 +176,7 @@ mod tests {
 
     #[tokio::test]
     async fn refuses_a_connection_that_is_not_there_or_nothing_to_hand() {
-        let (app, id) = app_with_connection().await;
+        let (app, id) = app_with_shop().await;
         let _window = app.handoffs();
 
         let nowhere = app.hand_to_reader("nowhere", "SELECT 1", None).await;
@@ -216,7 +189,7 @@ mod tests {
 
     #[tokio::test]
     async fn says_so_when_no_window_is_listening() {
-        let (app, id) = app_with_connection().await;
+        let (app, id) = app_with_shop().await;
 
         for _ in 0..=AT_MOST {
             let unheard = app.hand_to_reader(&id, "SELECT 1", None).await;
@@ -231,7 +204,7 @@ mod tests {
 
     #[tokio::test]
     async fn stops_an_agent_that_hands_over_too_many_at_once() {
-        let (app, id) = app_with_connection().await;
+        let (app, id) = app_with_shop().await;
         let _window = app.handoffs();
 
         for n in 0..AT_MOST {

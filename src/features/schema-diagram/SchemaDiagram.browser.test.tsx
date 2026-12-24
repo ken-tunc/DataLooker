@@ -2,19 +2,14 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { ConnectionRecord } from "../../bindings/ConnectionRecord";
 import type { SchemaDiagram } from "../../bindings/SchemaDiagram";
+import { savedPostgres } from "../../test/connections";
 import { type Replies, renderApp, stubIpc } from "../../test/harness";
 import { AppShell } from "../shell/AppShell";
 
 const postgres: ConnectionRecord = {
+  ...savedPostgres,
   id: "c1",
   label: "Shop",
-  command: null,
-  command_while_selected: false,
-  production: false,
-  open_to_agents: false,
-  agent_scan_limit: null,
-  time_zone: null,
-  created_at: "2026-01-01 00:00:00",
   config: { kind: "postgres", host: "localhost", port: 5432, database: "shop", username: "me" },
 };
 const bigquery: ConnectionRecord = {

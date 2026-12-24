@@ -5,28 +5,12 @@ import type { ExecuteQueryArgs } from "../../bindings/ExecuteQueryArgs";
 import type { QueryPlan } from "../../bindings/QueryPlan";
 import type { QueryResult } from "../../bindings/QueryResult";
 import type { Risk } from "../../bindings/Risk";
+import { savedPostgres } from "../../test/connections";
 import { type Replies, renderApp, splitAtSemicolons, stubIpc } from "../../test/harness";
 import { AppShell } from "../shell/AppShell";
 import { editor as monaco } from "../sql-editor/monaco";
 
-const postgres: ConnectionRecord = {
-  id: "c1",
-  label: "Local",
-  config: {
-    kind: "postgres",
-    host: "localhost",
-    port: 5432,
-    database: "datalooker",
-    username: "admin",
-  },
-  command: null,
-  command_while_selected: false,
-  time_zone: null,
-  production: false,
-  open_to_agents: false,
-  agent_scan_limit: null,
-  created_at: "2026-09-20T00:00:00Z",
-};
+const postgres: ConnectionRecord = { ...savedPostgres, id: "c1" };
 
 const bigquery: ConnectionRecord = {
   ...postgres,

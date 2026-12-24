@@ -1,11 +1,9 @@
-use std::collections::VecDeque;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -13,6 +11,7 @@ use ts_rs::TS;
 
 use super::ShellRegistry;
 use crate::error::AppError;
+use crate::last_lines::LastLines;
 
 /// A failing tunnel says why in its last few lines; a working one can talk for
 /// days.
@@ -55,7 +54,7 @@ pub struct ShellRun {
     /// The group the shell leads; its id is the shell's pid.
     group: Option<i32>,
     child: Mutex<Option<Child>>,
-    output: Arc<Mutex<VecDeque<String>>>,
+    output: LastLines,
     stop: Mutex<Option<oneshot::Sender<()>>>,
     /// Cancelled once the watcher has reaped the shell.
     reaped: CancellationToken,
@@ -70,14 +69,8 @@ impl ShellRun {
         local_port: Option<u16>,
         for_agent: bool,
     ) -> Result<Arc<Self>, AppError> {
-        let (shell, login) = shell_for(std::env::var("SHELL").ok());
-        let mut spawned = Command::new(&shell);
-        if login {
-            spawned.arg("-l");
-        }
+        let (shell, mut spawned) = login_shell(command);
         spawned
-            .arg("-c")
-            .arg(command)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -100,7 +93,7 @@ impl ShellRun {
             for_agent: AtomicBool::new(for_agent),
             group: child.id().map(|pid| pid as i32),
             child: Mutex::new(Some(child)),
-            output: Arc::new(Mutex::new(VecDeque::new())),
+            output: LastLines::new(KEPT_LINES),
             stop: Mutex::new(None),
             reaped: CancellationToken::new(),
             failed: CancellationToken::new(),
@@ -135,8 +128,8 @@ impl ShellRun {
             return;
         };
         let drains = (
-            drain(child.stdout.take(), self.output.clone()),
-            drain(child.stderr.take(), self.output.clone()),
+            self.output.follow(child.stdout.take()),
+            self.output.follow(child.stderr.take()),
         );
 
         let (stop_tx, stop_rx) = oneshot::channel();
@@ -200,13 +193,7 @@ impl ShellRun {
                 connection_id,
                 code,
                 stopped,
-                output: output
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join("\n"),
+                output: output.text(),
             });
         });
     }
@@ -238,7 +225,7 @@ impl ShellRun {
             for_agent: AtomicBool::new(false),
             group: None,
             child: Mutex::new(None),
-            output: Arc::new(Mutex::new(VecDeque::new())),
+            output: LastLines::new(KEPT_LINES),
             stop: Mutex::new(None),
             reaped: CancellationToken::new(),
             failed: CancellationToken::new(),
@@ -246,33 +233,28 @@ impl ShellRun {
     }
 }
 
-/// The shell to run a command with, and whether to make it a login shell.
+/// `script`, to be run by the reader's login shell, which is named beside it
+/// for an error to say.
 ///
 /// An app opened from Finder inherits a bare `PATH`; the login profile puts
-/// back where `ssh` or `kubectl` live. The `/bin/sh` fallback gets no `-l`:
-/// there is no profile to read, and dash refuses the flag.
-pub fn shell_for(configured: Option<String>) -> (String, bool) {
+/// back where `ssh` or `kubectl` live.
+pub fn login_shell(script: &str) -> (String, Command) {
+    let (shell, login) = shell_for(std::env::var("SHELL").ok());
+    let mut command = Command::new(&shell);
+    if login {
+        command.arg("-l");
+    }
+    command.arg("-c").arg(script);
+    (shell, command)
+}
+
+/// The shell, and whether to make it a login shell. The `/bin/sh` fallback gets
+/// no `-l`: there is no profile to read, and dash refuses the flag.
+fn shell_for(configured: Option<String>) -> (String, bool) {
     match configured {
         Some(shell) if !shell.trim().is_empty() => (shell, true),
         _ => ("/bin/sh".to_string(), false),
     }
-}
-
-fn drain<R>(reader: Option<R>, into: Arc<Mutex<VecDeque<String>>>) -> tokio::task::JoinHandle<()>
-where
-    R: AsyncRead + Unpin + Send + 'static,
-{
-    tokio::spawn(async move {
-        let Some(reader) = reader else { return };
-        let mut lines = BufReader::new(reader).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            let mut into = into.lock().unwrap();
-            if into.len() >= KEPT_LINES {
-                into.pop_front();
-            }
-            into.push_back(line);
-        }
-    })
 }
 
 /// Kills the process group the child leads, on demand or when dropped armed.

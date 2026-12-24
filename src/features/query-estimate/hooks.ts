@@ -5,7 +5,7 @@ import { estimateQuery } from "../../lib/commands";
 /** Long enough that a burst of typing is dry-run once, short enough to feel live. */
 const SETTLE_MS = 400;
 
-export const estimateKeys = {
+const estimateKeys = {
   all: ["estimate"] as const,
   of: (connectionId: string, sql: string) => [...estimateKeys.all, connectionId, sql] as const,
 };

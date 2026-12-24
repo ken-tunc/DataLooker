@@ -112,12 +112,12 @@ export type TreeRow = { id: string; indent: number } &
  */
 const rowId = (...parts: string[]) => JSON.stringify(parts);
 
-export const schemaRowId = (schema: string) => rowId("schema", schema);
+const schemaRowId = (schema: string) => rowId("schema", schema);
 export const tableRowId = (schema: string, table: string) => rowId("table", schema, table);
-export const shardsRowId = (schema: string, prefix: string) => rowId("shards", schema, prefix);
-export const folderRowId = (schema: string, folder: string) => rowId("folder", schema, folder);
-export const indexesRowId = (schema: string, table: string) => rowId("indexes", schema, table);
-export const typeRowId = (schema: string, type: string) => rowId("type", schema, type);
+const shardsRowId = (schema: string, prefix: string) => rowId("shards", schema, prefix);
+const folderRowId = (schema: string, folder: string) => rowId("folder", schema, folder);
+const indexesRowId = (schema: string, table: string) => rowId("indexes", schema, table);
+const typeRowId = (schema: string, type: string) => rowId("type", schema, type);
 const routineRowId = (schema: string, routine: Routine) =>
   rowId("routine", schema, routine.name, routine.arguments);
 
@@ -140,7 +140,7 @@ const columnRowId = (schema: string, table: string, column: string) =>
  */
 const SHARD = /^(.+)_([1-9]\d{3})(\d{2})(\d{2})$/;
 
-export function shardPrefix(name: string): string | null {
+function shardPrefix(name: string): string | null {
   const match = SHARD.exec(name);
   if (!match) return null;
   const [, prefix, year, month, day] = match;
@@ -164,7 +164,7 @@ type ShardGroup =
  * Each set of shards is folded into a group where it first appears. A prefix
  * only one table carries stays that table: a group of one hides it.
  */
-export function shardGroups(tables: readonly Table[]): ShardGroup[] {
+function shardGroups(tables: readonly Table[]): ShardGroup[] {
   const prefixOf = (table: Table) => (table.kind === "table" ? shardPrefix(table.name) : null);
 
   const counts = new Map<string, number>();

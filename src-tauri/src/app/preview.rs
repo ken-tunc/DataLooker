@@ -3,7 +3,6 @@ use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 use ts_rs::TS;
 
-use crate::app::query::Registration;
 use crate::app::App;
 use crate::drivers::{Preview, Sort, TablePage};
 use crate::error::AppError;
@@ -41,29 +40,21 @@ pub struct PreviewCost {
 impl App {
     pub async fn preview_table(&self, request: PreviewRequest) -> Result<TablePage, AppError> {
         let as_of = parse_as_of(request.as_of.as_deref())?;
-        let cancel = self.queries.register(&request.query_id)?;
-        let _registration = Registration {
-            registry: &self.queries,
-            query_id: &request.query_id,
-        };
+        let running = self.queries.register(&request.query_id)?;
         self.session(&request.connection_id)
             .await?
-            .preview(&page(&request, as_of), &cancel)
+            .preview(&page(&request, as_of), &running.cancel)
             .await
     }
 
     /// Asked before a page is read, so that the reader sees the bill first.
     pub async fn preview_cost(&self, request: PreviewRequest) -> Result<PreviewCost, AppError> {
         let as_of = parse_as_of(request.as_of.as_deref())?;
-        let cancel = self.queries.register(&request.query_id)?;
-        let _registration = Registration {
-            registry: &self.queries,
-            query_id: &request.query_id,
-        };
+        let running = self.queries.register(&request.query_id)?;
         let bytes = self
             .session(&request.connection_id)
             .await?
-            .preview_cost(&page(&request, as_of), &cancel)
+            .preview_cost(&page(&request, as_of), &running.cancel)
             .await?;
         Ok(PreviewCost { bytes })
     }

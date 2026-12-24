@@ -5,6 +5,7 @@ mod db;
 mod drivers;
 mod error;
 mod http;
+mod last_lines;
 mod lsp;
 mod mcp;
 mod secrets;

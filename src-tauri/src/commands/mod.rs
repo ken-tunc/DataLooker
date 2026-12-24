@@ -166,7 +166,6 @@ commands! {
     completion::complete(CompleteArgs) -> Completion;
     lsp::start_language_server(ConnectionArgs) -> lsp::Capabilities;
     lsp::send_to_language_server(LanguageServerMessageArgs) -> ();
-    lsp::stop_language_server(ConnectionArgs) -> ();
     lsp::language_server_state(ConnectionArgs) -> LanguageServerState;
     lsp::install_language_server(ConnectionArgs) -> ();
     agents::agent_access() -> AgentAccess;

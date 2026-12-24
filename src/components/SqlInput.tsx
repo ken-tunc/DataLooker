@@ -27,7 +27,7 @@ function loadColorizer(): Promise<Colorizer> {
 }
 
 /** A word that could go where the caret is. */
-export type Suggestion = {
+type Suggestion = {
   /** What the list shows and the typed word is matched against. */
   label: string;
   /** What is written in its place: a name may need quoting. */

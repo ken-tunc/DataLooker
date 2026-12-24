@@ -220,10 +220,6 @@ export function sendToLanguageServer(connectionId: string, message: string) {
   return invoke("send_to_language_server", { connection_id: connectionId, message });
 }
 
-export function stopLanguageServer(connectionId: string) {
-  return invoke("stop_language_server", { connection_id: connectionId });
-}
-
 /** `cursor` is a UTF-16 offset. BigQuery only; PostgreSQL has a language server. */
 export function complete(connectionId: string, text: string, cursor: number) {
   return invoke("complete", { connection_id: connectionId, text, cursor });

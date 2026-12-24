@@ -4,28 +4,12 @@ import type { ConnectionRecord } from "../../bindings/ConnectionRecord";
 import type { Filled } from "../../bindings/Filled";
 import type { FillTemplateArgs } from "../../bindings/FillTemplateArgs";
 import type { QueryTemplate } from "../../bindings/QueryTemplate";
+import { savedPostgres } from "../../test/connections";
 import { type Replies, renderApp, stubIpc } from "../../test/harness";
 import { AppShell } from "../shell/AppShell";
 import { editor as monaco } from "../sql-editor/monaco";
 
-const local: ConnectionRecord = {
-  id: "c1",
-  label: "Local",
-  config: {
-    kind: "postgres",
-    host: "localhost",
-    port: 5432,
-    database: "datalooker",
-    username: "admin",
-  },
-  command: null,
-  command_while_selected: false,
-  time_zone: null,
-  production: false,
-  open_to_agents: false,
-  agent_scan_limit: null,
-  created_at: "2026-09-20T00:00:00Z",
-};
+const local: ConnectionRecord = { ...savedPostgres, id: "c1" };
 
 const ordersOf: QueryTemplate = {
   id: "t1",

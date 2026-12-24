@@ -8,7 +8,7 @@ export const BOX = { width: 208, height: 66, gapX: 24, gapY: 52 };
 export type Spot = { x: number; y: number; depth: number };
 
 /** Rows go up an edge from a node into the one that reads it. */
-export type Edge = { from: number; to: number; rows: number };
+type Edge = { from: number; to: number; rows: number };
 
 export type Layout = {
   /** By a node's place in the depth-first order the table lists them in. */
@@ -73,7 +73,7 @@ export function layout(root: PlanNode): Layout {
 }
 
 /** All the rows a node handed up: per loop, as PostgreSQL counts them, times its loops. */
-export function flowed(node: PlanNode): number {
+function flowed(node: PlanNode): number {
   return node.actual ? node.actual.rows * node.actual.loops : node.estimatedRows;
 }
 

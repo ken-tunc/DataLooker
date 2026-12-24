@@ -195,35 +195,7 @@ fn legible(text: String) -> Result<String, AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::connections::SaveConnectionInput;
-    use crate::app::tests::app;
-    use crate::db::connection::DriverConfig;
-
-    async fn app_with_connection() -> (App, String) {
-        let app = app().await;
-        let id = app
-            .save_connection(SaveConnectionInput {
-                id: None,
-                label: "Shop".into(),
-                config: DriverConfig::Postgres {
-                    host: "localhost".into(),
-                    // Nothing listens there.
-                    port: 1,
-                    database: "shop".into(),
-                    username: "reader".into(),
-                },
-                secret: Some("opensesame".into()),
-                command: None,
-                command_while_selected: false,
-                production: false,
-                open_to_agents: true,
-                agent_scan_limit: None,
-                time_zone: None,
-            })
-            .await
-            .unwrap();
-        (app, id)
-    }
+    use crate::app::tests::{app, app_with_shop};
 
     fn input(connection_id: &str, column: Option<&str>, note: &str) -> AddNoteInput {
         AddNoteInput {
@@ -259,7 +231,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_suggestion_is_given_to_agents_only_once_kept_and_as_kept() {
-        let (app, id) = app_with_connection().await;
+        let (app, id) = app_with_shop().await;
         let waiting = suggestion(&id, "9 means gone");
         assert!(note::insert(&app.pool, &waiting, WAITING).await.unwrap());
 
@@ -281,7 +253,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_reader_s_own_note_needs_no_approval() {
-        let (app, id) = app_with_connection().await;
+        let (app, id) = app_with_shop().await;
 
         app.add_note(input(&id, None, "One row per household\n"))
             .await
@@ -292,7 +264,7 @@ mod tests {
 
     #[tokio::test]
     async fn refuses_a_note_that_says_nothing_too_much_or_the_same_again() {
-        let (app, id) = app_with_connection().await;
+        let (app, id) = app_with_shop().await;
 
         for text in ["  ".to_string(), "x".repeat(LONGEST + 1)] {
             let refused = app.add_note(input(&id, None, &text)).await.unwrap_err();
@@ -313,7 +285,7 @@ mod tests {
 
     #[tokio::test]
     async fn refuses_a_suggestion_with_what_the_reader_could_not_see() {
-        let (app, id) = app_with_connection().await;
+        let (app, id) = app_with_shop().await;
         let suggest = async |note: &str, reason: &str| {
             app.suggest_note(SuggestedNote {
                 connection_id: &id,
@@ -347,7 +319,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_suggestions_are_held_to_a_number_waiting() {
-        let (app, id) = app_with_connection().await;
+        let (app, id) = app_with_shop().await;
         for n in 0..WAITING {
             let waiting = suggestion(&id, &format!("suggestion {n}"));
             assert!(note::insert(&app.pool, &waiting, WAITING).await.unwrap());
@@ -366,7 +338,7 @@ mod tests {
 
     #[tokio::test]
     async fn notes_go_with_their_connection() {
-        let (app, id) = app_with_connection().await;
+        let (app, id) = app_with_shop().await;
         app.add_note(input(&id, None, "Before tax")).await.unwrap();
 
         app.delete_connection(&id).await.unwrap();

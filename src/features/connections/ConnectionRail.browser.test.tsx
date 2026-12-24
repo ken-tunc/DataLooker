@@ -2,28 +2,12 @@ import { useState } from "react";
 import { userEvent } from "vite-plus/test/browser";
 import { describe, expect, it } from "vite-plus/test";
 import type { ConnectionRecord } from "../../bindings/ConnectionRecord";
+import { savedPostgres } from "../../test/connections";
 import { renderApp, stubIpc } from "../../test/harness";
 import { ConnectionHeader } from "./ConnectionHeader";
 import { ConnectionRail } from "./ConnectionRail";
 
-const local: ConnectionRecord = {
-  id: "id-1",
-  label: "Local",
-  config: {
-    kind: "postgres",
-    host: "localhost",
-    port: 5432,
-    database: "datalooker",
-    username: "admin",
-  },
-  command: null,
-  command_while_selected: false,
-  time_zone: null,
-  production: false,
-  open_to_agents: false,
-  agent_scan_limit: null,
-  created_at: "2026-09-20T00:00:00Z",
-};
+const local: ConnectionRecord = savedPostgres;
 
 /** The rail, and the header of whichever connection it put in front, as the shell lays them out. */
 function Host() {

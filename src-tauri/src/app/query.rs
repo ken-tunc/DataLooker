@@ -28,15 +28,11 @@ impl App {
         sql: &str,
         query_id: &str,
     ) -> Result<QueryResult, AppError> {
-        let cancel = self.queries.register(query_id)?;
-        let _registration = Registration {
-            registry: &self.queries,
-            query_id,
-        };
+        let running = self.queries.register(query_id)?;
         let session = self.session(connection_id).await?;
 
         let started = Instant::now();
-        let result = session.execute(sql, ROW_LIMIT, &cancel).await;
+        let result = session.execute(sql, ROW_LIMIT, &running.cancel).await;
         self.record_run(
             connection_id,
             sql,
@@ -57,16 +53,12 @@ impl App {
         analyze: bool,
         query_id: &str,
     ) -> Result<QueryPlan, AppError> {
-        let cancel = self.queries.register(query_id)?;
-        let _registration = Registration {
-            registry: &self.queries,
-            query_id,
-        };
+        let running = self.queries.register(query_id)?;
         let session = self.session(connection_id).await?;
         let statement = session.explain_statement(sql, analyze)?;
 
         let started = Instant::now();
-        let result = session.explain(&statement, &cancel).await;
+        let result = session.explain(&statement, &running.cancel).await;
         self.record_run(
             connection_id,
             &statement,
@@ -87,15 +79,11 @@ impl App {
         sql: &str,
         query_id: &str,
     ) -> Result<Trial, AppError> {
-        let cancel = self.queries.register(query_id)?;
-        let _registration = Registration {
-            registry: &self.queries,
-            query_id,
-        };
+        let running = self.queries.register(query_id)?;
         let session = self.session(connection_id).await?;
 
         let started = Instant::now();
-        let result = session.try_change(sql, &cancel).await;
+        let result = session.try_change(sql, &running.cancel).await;
         self.record_run(
             connection_id,
             sql,
@@ -125,22 +113,26 @@ impl App {
 }
 
 /// Keyed by the id the caller made up. Table previews register here too.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct QueryRegistry(Mutex<HashMap<String, CancellationToken>>);
 
 impl QueryRegistry {
     /// Rejects an id already running rather than replacing its token, which
     /// would leave that query with no way to be cancelled.
-    pub(super) fn register(&self, query_id: &str) -> Result<CancellationToken, AppError> {
+    pub(super) fn register<'a>(&'a self, query_id: &'a str) -> Result<Running<'a>, AppError> {
         let mut running = self.0.lock().unwrap();
         if running.contains_key(query_id) {
             return Err(AppError::Validation(format!(
                 "query {query_id} is already running"
             )));
         }
-        let token = CancellationToken::new();
-        running.insert(query_id.to_string(), token.clone());
-        Ok(token)
+        let cancel = CancellationToken::new();
+        running.insert(query_id.to_string(), cancel.clone());
+        Ok(Running {
+            registry: self,
+            query_id,
+            cancel,
+        })
     }
 
     pub(super) fn cancel(&self, query_id: &str) {
@@ -149,20 +141,19 @@ impl QueryRegistry {
             token.cancel();
         }
     }
-
-    fn forget(&self, query_id: &str) {
-        self.0.lock().unwrap().remove(query_id);
-    }
 }
 
-pub(super) struct Registration<'a> {
-    pub registry: &'a QueryRegistry,
-    pub query_id: &'a str,
+/// A query that can be cancelled by its id for as long as this is held.
+#[derive(Debug)]
+pub(super) struct Running<'a> {
+    registry: &'a QueryRegistry,
+    query_id: &'a str,
+    pub cancel: CancellationToken,
 }
 
-impl Drop for Registration<'_> {
+impl Drop for Running<'_> {
     fn drop(&mut self) {
-        self.registry.forget(self.query_id);
+        self.registry.0.lock().unwrap().remove(self.query_id);
     }
 }
 
@@ -186,16 +177,14 @@ mod tests {
     #[test]
     fn a_finished_query_leaves_the_registry_empty() {
         let registry = QueryRegistry::default();
-        let token = registry.register("q1").unwrap();
-        {
-            let _registration = Registration {
-                registry: &registry,
-                query_id: "q1",
-            };
-            assert_eq!(registry.0.lock().unwrap().len(), 1);
-        }
+
+        let running = registry.register("q1").unwrap();
+        assert_eq!(registry.0.lock().unwrap().len(), 1);
+        let cancel = running.cancel.clone();
+        drop(running);
+
         assert!(registry.0.lock().unwrap().is_empty());
-        assert!(!token.is_cancelled());
+        assert!(!cancel.is_cancelled());
     }
 
     #[test]
@@ -205,7 +194,7 @@ mod tests {
 
         registry.cancel("q1");
 
-        assert!(held.is_cancelled());
+        assert!(held.cancel.is_cancelled());
     }
 
     #[test]
@@ -217,7 +206,7 @@ mod tests {
 
         assert!(matches!(err, AppError::Validation(_)));
         registry.cancel("q1");
-        assert!(held.is_cancelled());
+        assert!(held.cancel.is_cancelled());
     }
 
     #[test]

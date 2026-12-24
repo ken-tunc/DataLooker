@@ -1,4 +1,4 @@
-export type Shortcut = {
+type Shortcut = {
   /** Alternatives: any one of them does it. */
   keys: readonly string[];
   what: string;

@@ -60,7 +60,7 @@ impl App {
             .send(message)
     }
 
-    pub fn stop_language_server(&self, connection_id: &str) {
+    pub(super) fn stop_language_server(&self, connection_id: &str) {
         if let Some(session) = self.servers.remove(connection_id) {
             session.stop();
         }
