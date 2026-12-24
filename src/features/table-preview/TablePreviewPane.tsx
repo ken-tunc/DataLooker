@@ -10,6 +10,7 @@ import { useToast } from "../../components/useToast";
 import { keyFilter } from "../../lib/commands";
 import { describeError, IpcError } from "../../lib/invoke";
 import { useDriver, useTimeZone } from "../connections/hooks";
+import { bracketEdit } from "./brackets";
 import { filterSuggestions } from "./filterWords";
 import { ResultGrid } from "../query/ResultGrid";
 import type { TableView } from "../tabs/tabs";
@@ -192,6 +193,7 @@ export function TablePreviewPane({
                 suggest={(text, cursor, explicit) =>
                   filterSuggestions(text, cursor, explicit, columns, driver)
                 }
+                edit={(text, cursor, key) => bracketEdit(text, cursor, key, driver)}
               />
               <IconButton icon={Funnel} label="Filter" type="submit" className="btn-soft" />
             </form>
