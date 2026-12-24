@@ -20,7 +20,9 @@ in that module's doc comment, not here.
 - A component fetches what it renders; React Query's cache makes two components asking for
   the same thing one request. A parent holds only the state its children share.
 - Do not hand-memoize: the React Compiler is on, and `no-restricted-imports` rejects
-  `useCallback`, `useMemo` and `memo`.
+  `useCallback`, `useMemo` and `memo`. A component it cannot compile fails the build and the
+  browser tests rather than being left out. Within one component it may keep several steps
+  as one, so a costly step whose inputs change less often goes in a hook of its own.
 - Tests sit inside the file they cover — a `#[cfg(test)]` module in Rust, an
   `import.meta.vitest` block in TypeScript — and nothing is exported for a test's sake.
   The exception is `*.browser.test.tsx`, which runs in a real Chromium against

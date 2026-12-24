@@ -23,7 +23,7 @@
     "sql-formatter": "^15.10.1"
   },
   "devDependencies": {
-    "@babel/core": "^8.1.9",
+    "@babel/core": "^7.29.21",
     "@rolldown/plugin-babel": "^0.3.2",
     "@stryker-mutator/core": "^10.2.0",
     "@stryker-mutator/vitest-runner": "^10.2.0",

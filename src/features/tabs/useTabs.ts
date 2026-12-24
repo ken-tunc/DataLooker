@@ -3,6 +3,7 @@ import type { ShownRows } from "../../bindings/ShownRows";
 import { useToast } from "../../components/useToast";
 import { savedTabs, saveTabs } from "../../lib/commands";
 import { IpcError } from "../../lib/invoke";
+import { without } from "../../lib/without";
 import {
   activateTab,
   adoptSql,
@@ -116,10 +117,7 @@ export function useTabs() {
 
   function write(connectionId: string, next: TabsState | null) {
     setByConnection((current) => {
-      if (!next) {
-        const { [connectionId]: _closed, ...rest } = current;
-        return rest;
-      }
+      if (!next) return without(current, connectionId);
       return { ...current, [connectionId]: next };
     });
   }
@@ -138,10 +136,7 @@ export function useTabs() {
       if (!state) return current;
       const next = update(state);
       if (next === state) return current;
-      if (!next) {
-        const { [connectionId]: _closed, ...rest } = current;
-        return rest;
-      }
+      if (!next) return without(current, connectionId);
       return { ...current, [connectionId]: next };
     });
   }

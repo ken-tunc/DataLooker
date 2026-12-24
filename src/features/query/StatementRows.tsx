@@ -6,6 +6,36 @@ import { type ColumnSort, holdsText, nextSort, sortedOrder } from "./arrange";
 import { rowsInTimeZone } from "./cell";
 import { type Reveal, ResultGrid } from "./ResultGrid";
 
+// Each of the hooks below holds one step of arranging the rows, which can be
+// hundreds of thousands. The React Compiler keeps what a hook returns apart;
+// worked out in the component, the steps would be kept as one and all done
+// again on every letter of a search.
+
+/** As the grid shows them, so that what is read there is what is found. */
+function useRowsAsShown(result: QueryResult, connectionId: string): unknown[][] {
+  const timeZone = useTimeZone(connectionId);
+  return rowsInTimeZone(result, timeZone);
+}
+
+/** The places of `result`'s rows as the reader has sorted them, null until they do. */
+function useSort(result: QueryResult) {
+  const [sort, setSort] = useState<ColumnSort | null>(null);
+  const order = sort && sortedOrder(result, sort);
+  return { sort, order, sortBy: (column: number) => setSort(nextSort(sort, column)) };
+}
+
+/** Which of `all` the reader's search finds, in `sorted` order if there is one. */
+function useSearch(all: unknown[][], sorted: number[] | null) {
+  const [search, setSearch] = useState("");
+  // The field keeps up with the typing while many rows are read behind it.
+  const find = useDeferredValue(search).toLowerCase();
+  const order = sorted ?? all.map((_, at) => at);
+  const places =
+    find === "" ? order : order.filter((at) => all[at]?.some((cell) => holdsText(cell, find)));
+  const rows = places.map((at) => all[at] ?? []);
+  return { search, setSearch, find, places, rows };
+}
+
 /**
  * A statement's rows, sorted and searched where they are: all of them are
  * here, and running the statement again could change something, or on BigQuery
@@ -26,20 +56,13 @@ export function StatementRows({
 }) {
   const pane = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const [sort, setSort] = useState<ColumnSort | null>(null);
-  const [search, setSearch] = useState("");
-  // The field keeps up with the typing while many rows are read behind it.
-  const find = useDeferredValue(search).toLowerCase();
+  const all = useRowsAsShown(result, connectionId);
+  const { sort, order, sortBy } = useSort(result);
+  const { search, setSearch, find, places, rows } = useSearch(all, order);
   const timeZone = useTimeZone(connectionId);
   const [asked, setAsked] = useState<{ place: number } | null>(null);
   const [reveal, setReveal] = useState<Reveal | null>(null);
 
-  // As the grid shows them, so that what is read there is what is found.
-  const all = rowsInTimeZone(result, timeZone);
-  const order = sort ? sortedOrder(result, sort) : all.map((_, at) => at);
-  const places =
-    find === "" ? order : order.filter((at) => all[at]?.some((cell) => holdsText(cell, find)));
-  const rows = places.map((at) => all[at] ?? []);
   const marked = new Set(marks.flatMap((mark) => mark.rows));
 
   // A row the search leaves out is there to go to only once the cleared search
@@ -108,7 +131,7 @@ export function StatementRows({
           statement={statement}
           reveal={reveal}
           sort={sort}
-          onSortColumn={(column) => setSort(nextSort(sort, column))}
+          onSortColumn={sortBy}
           arrangement={{
             // A search reads the times as the zone writes them, so another zone
             // may find other rows.

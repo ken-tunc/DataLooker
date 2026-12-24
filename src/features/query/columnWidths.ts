@@ -1,5 +1,6 @@
 import { type PointerEvent, useState } from "react";
 import type { QueryResult } from "../../bindings/QueryResult";
+import { without } from "../../lib/without";
 import { formatCell } from "./cell";
 
 /** A character of the 14px monospace the cells are set in. */
@@ -77,10 +78,10 @@ export function useColumnWidths(columns: QueryResult["columns"], rows: readonly 
   }
 
   function reset(index: number) {
-    setDragged((current) => {
-      const { [index]: _dropped, ...rest } = current.columns === names ? current.widths : {};
-      return { columns: names, widths: rest };
-    });
+    setDragged((current) => ({
+      columns: names,
+      widths: current.columns === names ? without(current.widths, index) : {},
+    }));
   }
 
   return { widths, startResize, reset };
