@@ -189,6 +189,7 @@ fn quoted(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
     use serde_json::json;
 
     use super::*;
@@ -298,6 +299,14 @@ mod tests {
         assert_eq!(compared(json!(0.1), "FLOAT4"), "'0.1'::float4");
         // Digits in text are text.
         assert_eq!(compared(json!("42"), "TEXT"), "'42'");
+    }
+
+    proptest! {
+        #[test]
+        fn a_float_the_window_sends_is_written_as_the_same_float(number in prop::num::f64::NORMAL) {
+            let sent: Value = serde_json::from_str(&format!("{number:e}")).unwrap();
+            prop_assert_eq!(literal(&sent, "FLOAT8").parse::<f64>().unwrap(), number);
+        }
     }
 
     #[test]
