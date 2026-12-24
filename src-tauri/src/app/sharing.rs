@@ -334,26 +334,14 @@ mod tests {
 
     use super::*;
     use crate::app::connections::SaveConnectionInput;
-    use crate::app::tests::app;
-    use crate::db::connection::DriverConfig;
+    use crate::app::tests::{app, shop};
 
     fn connection(id: Option<String>, open_to_agents: bool) -> SaveConnectionInput {
         SaveConnectionInput {
             secret: id.is_none().then(|| "opensesame".into()),
             id,
-            label: "Shop".into(),
-            config: DriverConfig::Postgres {
-                host: "localhost".into(),
-                port: 1,
-                database: "shop".into(),
-                username: "reader".into(),
-            },
-            command: None,
-            command_while_selected: false,
-            production: false,
             open_to_agents,
-            agent_scan_limit: None,
-            time_zone: None,
+            ..shop()
         }
     }
 

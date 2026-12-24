@@ -50,15 +50,6 @@ pub async fn install_language_server(
     app.install_language_server(&args.connection_id).await
 }
 
-#[tauri::command]
-pub async fn stop_language_server(
-    args: ConnectionArgs,
-    app: State<'_, Arc<App>>,
-) -> Result<(), AppError> {
-    app.stop_language_server(&args.connection_id);
-    Ok(())
-}
-
 /// Turns the app's broadcast into window events.
 pub fn forward_notices(handle: AppHandle, app: &Arc<App>) {
     let mut notices = app.language_server_notices();

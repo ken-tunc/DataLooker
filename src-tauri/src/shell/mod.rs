@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub use session::{shell_for, GroupKill, ShellExit, ShellRun, ShellStart};
+pub use session::{login_shell, GroupKill, ShellExit, ShellRun, ShellStart};
 
 /// How long after a command ended what it left may still be coming up: one that
 /// backgrounds a tunnel, or `docker compose up -d`, ends before the port answers.

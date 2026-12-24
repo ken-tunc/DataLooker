@@ -3,7 +3,7 @@ import type { ForeignKey } from "../../bindings/ForeignKey";
 import type { SchemaDiagram } from "../../bindings/SchemaDiagram";
 
 /** Two schemas can hold a table of one name, and a name can hold a period. */
-export const tableId = (schema: string, table: string) => JSON.stringify([schema, table]);
+const tableId = (schema: string, table: string) => JSON.stringify([schema, table]);
 
 export const idOf = (table: DiagramTable) => tableId(table.schema, table.name);
 export const fromOf = (key: ForeignKey) => tableId(key.from_schema, key.from_table);
@@ -17,7 +17,7 @@ export type Shows = {
 };
 
 /** The columns either end of a foreign key names, by table. */
-export function keyedColumns(diagram: SchemaDiagram): Map<string, Set<string>> {
+function keyedColumns(diagram: SchemaDiagram): Map<string, Set<string>> {
   const keyed = new Map<string, Set<string>>();
   const add = (id: string, columns: string[]) => {
     const known = keyed.get(id) ?? new Set();

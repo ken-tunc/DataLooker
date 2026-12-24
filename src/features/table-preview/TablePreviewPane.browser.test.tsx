@@ -2,6 +2,7 @@ import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import type { TableEdits } from "../../bindings/TableEdits";
+import { savedBigQuery, savedPostgres } from "../../test/connections";
 import { followPointer, type Ipc, renderApp, stubIpc } from "../../test/harness";
 import type { TableTab } from "./hooks";
 import { TablePreviewPane } from "./TablePreviewPane";
@@ -174,8 +175,8 @@ describe("TablePreviewPane", () => {
     const { screen, saved } = await preview({
       list_connections: [
         {
+          ...savedPostgres,
           id: "c1",
-          label: "Local",
           config: {
             kind: "postgres",
             host: "localhost",
@@ -183,13 +184,7 @@ describe("TablePreviewPane", () => {
             database: "shop",
             username: "admin",
           },
-          command: null,
-          command_while_selected: false,
           time_zone: "Asia/Tokyo",
-          production: false,
-          open_to_agents: false,
-          agent_scan_limit: null,
-          created_at: "2026-09-20T00:00:00Z",
         },
       ],
       table_shape: { types: { at: "timestamp with time zone" }, primary_key: ["at"] },
@@ -647,25 +642,7 @@ describe("TablePreviewPane showing the structure", () => {
 
 describe("TablePreviewPane on BigQuery", () => {
   const bigquery = {
-    list_connections: [
-      {
-        id: "c1",
-        label: "Warehouse",
-        config: {
-          kind: "bigquery",
-          project_id: "shop",
-          location: "US",
-          credentials: { source: "adc" },
-        } as const,
-        command: null,
-        command_while_selected: false,
-        time_zone: "Asia/Tokyo",
-        production: false,
-        open_to_agents: false,
-        agent_scan_limit: null,
-        created_at: "2026-09-20T00:00:00Z",
-      },
-    ],
+    list_connections: [{ ...savedBigQuery, id: "c1", time_zone: "Asia/Tokyo" }],
     table_shape: () => {
       throw { kind: "Unsupported", message: "A BigQuery table cannot be edited." };
     },

@@ -5,7 +5,7 @@ export type Dialect = "postgresql" | "bigquery";
 const DIALECTS = { postgresql, bigquery } as const;
 
 /** A line and a column, counting from one, as Monaco does. */
-export type Place = { line: number; column: number };
+type Place = { line: number; column: number };
 
 /** Where a refusal was found, when the formatter said, in `text`'s own lines. */
 export type Formatted =

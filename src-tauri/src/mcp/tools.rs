@@ -903,6 +903,7 @@ mod tests {
     use crate::app::blanks::{self, Dialect};
     use crate::app::connections::SaveConnectionInput;
     use crate::app::templates::SaveTemplateInput;
+    use crate::app::tests::shop;
     use crate::db::connection::ConnectionRecord;
 
     fn record(config: DriverConfig) -> ConnectionRecord {
@@ -916,7 +917,6 @@ mod tests {
             open_to_agents: false,
             agent_scan_limit: None,
             time_zone: None,
-            created_at: "2026-09-26T00:00:00Z".into(),
         }
     }
 
@@ -1103,22 +1103,9 @@ mod tests {
         for open_to_agents in [true, false] {
             let saved = app
                 .save_connection(SaveConnectionInput {
-                    id: None,
                     label: if open_to_agents { "Open" } else { "Closed" }.into(),
-                    config: DriverConfig::Postgres {
-                        host: "localhost".into(),
-                        // Nothing listens there: only the refusal is asked for.
-                        port: 1,
-                        database: "shop".into(),
-                        username: "reader".into(),
-                    },
-                    secret: Some("opensesame".into()),
-                    command: None,
-                    command_while_selected: false,
-                    production: false,
                     open_to_agents,
-                    agent_scan_limit: None,
-                    time_zone: None,
+                    ..shop()
                 })
                 .await
                 .unwrap();
@@ -1209,21 +1196,8 @@ mod tests {
         let app = Arc::new(crate::app::tests::app().await);
         let id = app
             .save_connection(SaveConnectionInput {
-                id: None,
                 label: "Open".into(),
-                config: DriverConfig::Postgres {
-                    host: "localhost".into(),
-                    port: 1,
-                    database: "shop".into(),
-                    username: "reader".into(),
-                },
-                secret: Some("opensesame".into()),
-                command: None,
-                command_while_selected: false,
-                production: false,
-                open_to_agents: true,
-                agent_scan_limit: None,
-                time_zone: None,
+                ..shop()
             })
             .await
             .unwrap();

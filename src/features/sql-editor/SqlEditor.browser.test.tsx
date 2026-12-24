@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import type { ConnectionRecord } from "../../bindings/ConnectionRecord";
 import type { SyntaxError } from "../../bindings/SyntaxError";
+import { savedBigQuery, savedPostgres } from "../../test/connections";
 import { type Ipc, type Replies, renderApp, stubIpc } from "../../test/harness";
 import { editor as monaco } from "./monaco";
 import SqlEditor from "./SqlEditor";
@@ -365,25 +366,7 @@ describe("SqlEditor completion", () => {
 
 /** A BigQuery connection, which the analyzer completes rather than a server. */
 function bigquery(connectionId: string): ConnectionRecord[] {
-  return [
-    {
-      id: connectionId,
-      label: "BigQuery",
-      config: {
-        kind: "bigquery",
-        project_id: "shop",
-        location: "US",
-        credentials: { source: "adc" },
-      } as const,
-      command: null,
-      command_while_selected: false,
-      time_zone: null,
-      production: false,
-      open_to_agents: false,
-      agent_scan_limit: null,
-      created_at: "2026-09-23 00:00:00",
-    },
-  ];
+  return [{ ...savedBigQuery, id: connectionId, label: "BigQuery" }];
 }
 
 describe("SqlEditor on BigQuery", () => {
@@ -578,8 +561,8 @@ describe("SqlEditor asked to format", () => {
   async function postgres(sql: string) {
     const connectionId = crypto.randomUUID();
     const record: ConnectionRecord = {
+      ...savedPostgres,
       id: connectionId,
-      label: "Local",
       config: {
         kind: "postgres",
         host: "localhost",
@@ -587,13 +570,6 @@ describe("SqlEditor asked to format", () => {
         database: "shop",
         username: "reader",
       },
-      command: null,
-      command_while_selected: false,
-      time_zone: null,
-      production: false,
-      open_to_agents: false,
-      agent_scan_limit: null,
-      created_at: "2026-09-23 00:00:00",
     };
     const made = await editor({ check_syntax: [], list_connections: [record] }, sql, connectionId);
     await vi.waitFor(() =>

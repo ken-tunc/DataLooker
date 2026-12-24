@@ -228,8 +228,7 @@ fn refusal(status: StatusCode, said: &str) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::connections::SaveConnectionInput;
-    use crate::db::connection::DriverConfig;
+    use crate::app::tests::shop;
     use serde_json::{json, Value};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
@@ -240,25 +239,9 @@ mod tests {
     /// chose.
     async fn answering() -> Listening {
         let app = crate::app::tests::app().await;
-        app.save_connection(SaveConnectionInput {
-            id: None,
-            label: "Shop".into(),
-            config: DriverConfig::Postgres {
-                host: "localhost".into(),
-                port: 5432,
-                database: "shop".into(),
-                username: "reader".into(),
-            },
-            secret: Some("opensesame".into()),
-            command: None,
-            command_while_selected: false,
-            production: false,
-            open_to_agents: true,
-            agent_scan_limit: None,
-            time_zone: None,
-        })
-        .await
-        .expect("a connection to tell an agent about");
+        app.save_connection(shop())
+            .await
+            .expect("a connection to tell an agent about");
 
         listen(Arc::new(app), Arc::new(|| Ok(Some(TOKEN.to_string()))), 0)
             .await
@@ -506,7 +489,7 @@ mod tests {
 
         // The connection the app was set up with, and no sign of its password.
         assert!(said.contains("Shop"), "{said}");
-        assert!(said.contains("localhost:5432/shop"), "{said}");
+        assert!(said.contains("localhost:1/shop"), "{said}");
         assert!(!said.contains("opensesame"), "{said}");
 
         server.stop().await;

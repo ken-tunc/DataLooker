@@ -17,7 +17,6 @@ use std::time::Duration;
 use serde_json::Value;
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
-use tokio::process::Command;
 use tokio::sync::{Mutex, RwLock};
 use yup_oauth2::authenticator::DefaultAuthenticator;
 use yup_oauth2::authorized_user::AuthorizedUserSecret;
@@ -26,7 +25,7 @@ use yup_oauth2::AuthorizedUserAuthenticator;
 use super::api::Failure;
 use crate::db::connection::BigQueryCredentials;
 use crate::error::AppError;
-use crate::shell::GroupKill;
+use crate::shell::{login_shell, GroupKill};
 
 /// Not read-only: what the reader may do is their account's to decide.
 const SCOPES: [&str; 1] = ["https://www.googleapis.com/auth/bigquery"];
@@ -185,12 +184,7 @@ fn parse(text: &str) -> Result<AuthorizedUserSecret, AppError> {
 /// Homebrew on its `PATH`. The account reaches gcloud through the environment,
 /// so the shell never reads it as code.
 async fn ask_gcloud(account: Option<&str>) -> Result<Issued, AppError> {
-    let (shell, login) = crate::shell::shell_for(std::env::var("SHELL").ok());
-    let mut asking = Command::new(&shell);
-    if login {
-        asking.arg("-l");
-    }
-    asking.arg("-c").arg(script(account.is_some()));
+    let (shell, mut asking) = login_shell(&script(account.is_some()));
     // Otherwise gcloud asks, on every start, whether it runs on Compute
     // Engine, and a resolver that never answers `metadata.google.internal`
     // holds it there. A Mac never does.
@@ -410,7 +404,7 @@ mod tests {
     #[tokio::test]
     async fn the_account_reaches_gcloud_as_written() {
         let account = r#"reader@example.com"; touch /tmp/owned; echo ""#;
-        let output = Command::new("/bin/sh")
+        let output = tokio::process::Command::new("/bin/sh")
             .arg("-c")
             .arg(script(true).replace(HELPER, "printf %s"))
             .env(ACCOUNT_VAR, account)

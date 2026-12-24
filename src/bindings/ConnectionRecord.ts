@@ -26,4 +26,4 @@ open_to_agents: boolean,
  * The most bytes agents may scan in a day, or nothing for no limit; see
  * `limits`. Well within a JSON number's exact range.
  */
-agent_scan_limit: number | null, created_at: string, };
+agent_scan_limit: number | null, };

@@ -130,7 +130,7 @@ fn surely_visible(name: &str, all: &[String], visible: &[String]) -> bool {
 mod tests {
     use super::*;
     use crate::app::agent_queries::ROWS;
-    use crate::app::tests::{app, app_reaching_postgres};
+    use crate::app::tests::{app, app_reaching_postgres, shop};
     use crate::drivers::QueryColumn;
 
     #[test]
@@ -155,7 +155,6 @@ mod tests {
         let app = app().await;
         let id = app
             .save_connection(crate::app::connections::SaveConnectionInput {
-                id: None,
                 label: "Warehouse".into(),
                 config: connection::DriverConfig::BigQuery {
                     project_id: "analytics".into(),
@@ -163,12 +162,8 @@ mod tests {
                     credentials: Default::default(),
                 },
                 secret: None,
-                command: None,
-                command_while_selected: false,
-                production: false,
-                open_to_agents: true,
                 agent_scan_limit: limit,
-                time_zone: None,
+                ..shop()
             })
             .await
             .unwrap();

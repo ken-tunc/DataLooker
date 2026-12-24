@@ -2,27 +2,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import type { ConnectionRecord } from "../../bindings/ConnectionRecord";
 import type { SchemaTree } from "../../bindings/SchemaTree";
+import { savedPostgres } from "../../test/connections";
 import { renderApp, splitAtSemicolons, stubIpc } from "../../test/harness";
 import { AppShell } from "./AppShell";
 
-const local: ConnectionRecord = {
-  id: "id-1",
-  label: "Local",
-  config: {
-    kind: "postgres",
-    host: "localhost",
-    port: 5432,
-    database: "datalooker",
-    username: "admin",
-  },
-  command: null,
-  command_while_selected: false,
-  time_zone: null,
-  production: false,
-  open_to_agents: false,
-  agent_scan_limit: null,
-  created_at: "2026-09-20T00:00:00Z",
-};
+const local: ConnectionRecord = savedPostgres;
 
 const staging: ConnectionRecord = { ...local, id: "id-2", label: "Staging" };
 

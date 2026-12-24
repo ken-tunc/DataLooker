@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use serde_json::{json, Value};
-use tokio::process::Command;
 
 use crate::db::connection::DriverConfig;
 use crate::error::AppError;
@@ -106,14 +105,8 @@ pub async fn find(server: Server, ours: &Path) -> Result<PathBuf, AppError> {
 /// Asked of the reader's login shell: an app opened from Finder inherits a
 /// bare `PATH`.
 pub async fn command(name: &str) -> Result<PathBuf, AppError> {
-    let (shell, login) = crate::shell::shell_for(std::env::var("SHELL").ok());
-    let mut asking = Command::new(&shell);
-    if login {
-        asking.arg("-l");
-    }
+    let (shell, mut asking) = crate::shell::login_shell(&format!("command -v {name}"));
     let answer = asking
-        .arg("-c")
-        .arg(format!("command -v {name}"))
         .stdin(Stdio::null())
         .output()
         .await

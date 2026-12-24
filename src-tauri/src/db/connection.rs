@@ -64,7 +64,6 @@ pub struct ConnectionRecord {
     /// `limits`. Well within a JSON number's exact range.
     #[ts(type = "number | null")]
     pub agent_scan_limit: Option<i64>,
-    pub created_at: String,
 }
 
 pub struct ConnectionFields<'a> {
@@ -80,7 +79,7 @@ pub struct ConnectionFields<'a> {
 
 pub async fn list_all(pool: &SqlitePool) -> Result<Vec<ConnectionRecord>, AppError> {
     let rows = sqlx::query(
-        "SELECT id, label, config, command, command_while_selected, time_zone, production, open_to_agents, agent_scan_limit, created_at FROM connections
+        "SELECT id, label, config, command, command_while_selected, time_zone, production, open_to_agents, agent_scan_limit FROM connections
          ORDER BY position, created_at, id",
     )
     .fetch_all(pool)
@@ -90,7 +89,7 @@ pub async fn list_all(pool: &SqlitePool) -> Result<Vec<ConnectionRecord>, AppErr
 
 pub async fn find_by_id(pool: &SqlitePool, id: &str) -> Result<Option<ConnectionRecord>, AppError> {
     let row = sqlx::query(
-        "SELECT id, label, config, command, command_while_selected, time_zone, production, open_to_agents, agent_scan_limit, created_at FROM connections WHERE id = ?1",
+        "SELECT id, label, config, command, command_while_selected, time_zone, production, open_to_agents, agent_scan_limit FROM connections WHERE id = ?1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -221,7 +220,6 @@ fn row_to_record(row: &sqlx::sqlite::SqliteRow) -> Result<ConnectionRecord, AppE
         production: row.try_get("production")?,
         open_to_agents: row.try_get("open_to_agents")?,
         agent_scan_limit: row.try_get("agent_scan_limit")?,
-        created_at: row.try_get("created_at")?,
     })
 }
 
@@ -265,7 +263,6 @@ mod tests {
         assert_eq!(found.config, postgres_config());
         assert_eq!(found.command, None);
         assert!(!found.command_while_selected);
-        assert!(!found.created_at.is_empty());
     }
 
     #[tokio::test]
@@ -352,13 +349,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn update_keeps_created_at() {
+    async fn updates_the_row_in_place() {
         let pool = open_in_memory().await.unwrap();
         let config = postgres_config();
         insert(&pool, "id-1", fields("Local", &config))
             .await
             .unwrap();
-        let first = find_by_id(&pool, "id-1").await.unwrap().unwrap();
 
         let updated = update(&pool, "id-1", fields("Renamed", &config))
             .await
@@ -368,7 +364,6 @@ mod tests {
         let rows = list_all(&pool).await.unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].label, "Renamed");
-        assert_eq!(rows[0].created_at, first.created_at);
     }
 
     #[tokio::test]

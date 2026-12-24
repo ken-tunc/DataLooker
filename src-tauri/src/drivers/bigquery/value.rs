@@ -1,9 +1,7 @@
-use serde_json::{Number, Value};
+use serde_json::Value;
 
 use super::api::Field;
-
-/// Beyond this, JavaScript rounds a number, so it is sent as a string.
-const SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+use crate::drivers::number;
 
 pub fn repeated(field: &Field) -> bool {
     field.mode.as_deref() == Some("REPEATED")
@@ -79,8 +77,12 @@ fn scalar(value: &Value, kind: &str) -> Value {
         return value.clone();
     };
     match kind {
-        "INT64" => text.parse::<i64>().map_or_else(|_| value.clone(), from_i64),
-        "FLOAT64" => text.parse::<f64>().map_or_else(|_| value.clone(), from_f64),
+        "INT64" => text
+            .parse::<i64>()
+            .map_or_else(|_| value.clone(), number::integer),
+        "FLOAT64" => text
+            .parse::<f64>()
+            .map_or_else(|_| value.clone(), number::float),
         "BOOL" => Value::Bool(text == "true"),
         // The value rather than its text.
         "JSON" => serde_json::from_str(text).unwrap_or_else(|_| value.clone()),
@@ -121,22 +123,6 @@ fn timestamp(text: &str) -> Option<String> {
     }
     let at = time::OffsetDateTime::from_unix_timestamp_nanos(micros.checked_mul(1000)?).ok()?;
     Some(at.to_string())
-}
-
-fn from_i64(value: i64) -> Value {
-    // `i64::MIN.abs()` has no positive i64 to be, so compare the magnitudes.
-    if value.unsigned_abs() <= SAFE_INTEGER.unsigned_abs() {
-        Value::Number(value.into())
-    } else {
-        Value::String(value.to_string())
-    }
-}
-
-fn from_f64(value: f64) -> Value {
-    // NaN and the infinities have no JSON number form.
-    Number::from_f64(value)
-        .map(Value::Number)
-        .unwrap_or_else(|| Value::String(value.to_string()))
 }
 
 /// The GoogleSQL name of a type the REST API may give by its legacy one. A

@@ -2,6 +2,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState 
 import { stepFor } from "../lib/keys";
 import { pointerMoved } from "../lib/pointer";
 import { Keys } from "./Keys";
+import { Modal } from "./Modal";
 
 type Props<T> = {
   /** Names the dialog. */
@@ -47,8 +48,7 @@ export function Palette<T>({
   const listId = `${base}-options`;
 
   useEffect(() => {
-    dialog.current?.showModal();
-    // `showModal` alone does not leave the focus in the field in the app's WebView.
+    // Opening the dialog alone does not leave the focus in the field in the app's WebView.
     input.current?.focus();
   }, []);
 
@@ -85,86 +85,78 @@ export function Palette<T>({
   }
 
   return (
-    <dialog
-      ref={dialog}
-      className="modal items-start backdrop-blur-sm"
-      aria-label={label}
+    <Modal
+      dialog={dialog}
+      label={label}
+      top
+      className="mt-24 flex max-h-96 w-full max-w-xl flex-col gap-2 p-2"
       onClose={onClose}
     >
-      <div className="modal-box mt-24 flex max-h-96 w-full max-w-xl flex-col gap-2 p-2">
-        <input
-          ref={input}
-          // Always focused, so the ring is faint.
-          className="input input-ghost focus-within:outline-base-content/20 w-full text-base"
-          role="combobox"
-          aria-expanded
-          aria-controls={listId}
-          aria-activedescendant={items.length > 0 ? optionId(selected) : undefined}
-          aria-label={placeholder}
-          placeholder={placeholder}
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setActive(0);
-          }}
-          onKeyDown={onKeyDown}
-        />
+      <input
+        ref={input}
+        // Always focused, so the ring is faint.
+        className="input input-ghost focus-within:outline-base-content/20 w-full text-base"
+        role="combobox"
+        aria-expanded
+        aria-controls={listId}
+        aria-activedescendant={items.length > 0 ? optionId(selected) : undefined}
+        aria-label={placeholder}
+        placeholder={placeholder}
+        value={query}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setActive(0);
+        }}
+        onKeyDown={onKeyDown}
+      />
 
-        {status}
+      {status}
 
-        {!status && items.length === 0 && <p className="text-faint p-2 text-sm">{empty}</p>}
+      {!status && items.length === 0 && <p className="text-faint p-2 text-sm">{empty}</p>}
 
-        <ul
-          ref={list}
-          id={listId}
-          className="menu min-h-0 w-full flex-nowrap overflow-y-auto p-0"
-          role="listbox"
-          aria-label={label}
-        >
-          {items.map((item, index) => (
-            <li key={keyOf(item)} role="presentation" className="w-full">
-              <button
-                type="button"
-                id={optionId(index)}
-                role="option"
-                // The input owns the keyboard.
-                tabIndex={-1}
-                aria-selected={index === selected}
-                className={`flex w-full items-baseline gap-2 ${index === selected ? "menu-active" : ""}`}
-                // Keep the focus in the input.
-                onMouseDown={(event) => event.preventDefault()}
-                onMouseMove={(event) => {
-                  if (pointerMoved(event)) setActive(index);
-                }}
-                onClick={() => choose(index)}
-              >
-                {children(item)}
-              </button>
-            </li>
-          ))}
-        </ul>
+      <ul
+        ref={list}
+        id={listId}
+        className="menu min-h-0 w-full flex-nowrap overflow-y-auto p-0"
+        role="listbox"
+        aria-label={label}
+      >
+        {items.map((item, index) => (
+          <li key={keyOf(item)} role="presentation" className="w-full">
+            <button
+              type="button"
+              id={optionId(index)}
+              role="option"
+              // The input owns the keyboard.
+              tabIndex={-1}
+              aria-selected={index === selected}
+              className={`flex w-full items-baseline gap-2 ${index === selected ? "menu-active" : ""}`}
+              // Keep the focus in the input.
+              onMouseDown={(event) => event.preventDefault()}
+              onMouseMove={(event) => {
+                if (pointerMoved(event)) setActive(index);
+              }}
+              onClick={() => choose(index)}
+            >
+              {children(item)}
+            </button>
+          </li>
+        ))}
+      </ul>
 
-        {footer?.(items)}
+      {footer?.(items)}
 
-        <p className="text-muted hairline flex items-center gap-3 border-t px-2 pt-2 text-xs">
-          <span>
-            <Keys keys="↑" size="xs" /> <Keys keys="↓" size="xs" /> move
-          </span>
-          <span>
-            <Keys keys="↵" size="xs" /> open
-          </span>
-          <span>
-            <Keys keys="esc" size="xs" /> close
-          </span>
-        </p>
-      </div>
-      <form method="dialog" className="modal-backdrop">
-        {/* The backdrop is there to be clicked. Tabbing to it would move the
-            keyboard off the query and onto a button nothing is drawn for. */}
-        <button type="submit" tabIndex={-1}>
-          Close
-        </button>
-      </form>
-    </dialog>
+      <p className="text-muted hairline flex items-center gap-3 border-t px-2 pt-2 text-xs">
+        <span>
+          <Keys keys="↑" size="xs" /> <Keys keys="↓" size="xs" /> move
+        </span>
+        <span>
+          <Keys keys="↵" size="xs" /> open
+        </span>
+        <span>
+          <Keys keys="esc" size="xs" /> close
+        </span>
+      </p>
+    </Modal>
   );
 }

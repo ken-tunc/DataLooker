@@ -15,7 +15,7 @@ export const ZOOM = { min: 0.2, max: 2 };
  * there. `fitted` is the scale the whole drawing is seen at, which can be below
  * the smallest zoom and has to stay in reach.
  */
-export function zoomAt(
+function zoomAt(
   view: View,
   factor: number,
   at: { x: number; y: number },

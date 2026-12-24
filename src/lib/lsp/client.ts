@@ -15,7 +15,7 @@ export type CompletionItem = {
 };
 
 /** Where in a document something is asked about, counted from zero. */
-export type Position = { line: number; character: number };
+type Position = { line: number; character: number };
 
 export type LanguageClient = {
   /** Ask for a server again, where the one attempt to start one failed. */
@@ -259,7 +259,7 @@ export function startServerAgain(connectionId: string) {
 }
 
 /** The protocol allows either a list of items or an object holding one. */
-export function itemsOf(result: unknown): CompletionItem[] {
+function itemsOf(result: unknown): CompletionItem[] {
   if (Array.isArray(result)) return result as CompletionItem[];
   if (result !== null && typeof result === "object") {
     const { items } = result as { items?: unknown };

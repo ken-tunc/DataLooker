@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef } from "react";
+import { useId, useRef } from "react";
 import type { TableNote } from "../../bindings/TableNote";
+import { Modal } from "../../components/Modal";
 import { describeError } from "../../lib/invoke";
 import { useConnections } from "../connections/hooks";
 import { useNotes } from "./hooks";
@@ -17,55 +18,46 @@ export function NotesDialog({ onClose }: { onClose: () => void }) {
   const suggested = notes.data?.filter((note) => !note.approved) ?? [];
   const kept = notes.data?.filter((note) => note.approved) ?? [];
 
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
-
   return (
-    <dialog
-      ref={dialog}
-      className="modal backdrop-blur-sm"
-      aria-labelledby={heading}
+    <Modal
+      dialog={dialog}
+      labelledBy={heading}
+      className="flex max-h-[80vh] w-11/12 max-w-2xl flex-col"
       onClose={onClose}
     >
-      <div className="modal-box flex max-h-[80vh] w-11/12 max-w-2xl flex-col">
-        <h3 id={heading} className="text-lg font-semibold">
-          Notes
-        </h3>
-        <p className="text-muted py-2 text-sm">
-          What the schema does not say. Agents are given the notes you keep on the connections open
-          to them. Add your own in a table&apos;s structure.
-        </p>
-        <div className="flex min-h-0 flex-col gap-4 overflow-y-auto">
-          {notes.isPending ? (
-            <p className="text-faint text-sm">Reading the notes…</p>
-          ) : notes.isError ? (
-            <div role="alert" className="alert alert-soft alert-error text-sm">
-              <span>{describeError(notes.error)}</span>
-            </div>
-          ) : notes.data.length === 0 ? (
-            <p className="text-faint text-sm">No notes yet.</p>
-          ) : (
-            <>
-              <Group title="Suggested by agents" notes={suggested} />
-              <Group title="Kept" notes={kept} />
-            </>
-          )}
-        </div>
-        <div className="modal-action">
-          <button
-            type="button"
-            className="btn btn-sm btn-ghost"
-            onClick={() => dialog.current?.close()}
-          >
-            Close
-          </button>
-        </div>
+      <h3 id={heading} className="text-lg font-semibold">
+        Notes
+      </h3>
+      <p className="text-muted py-2 text-sm">
+        What the schema does not say. Agents are given the notes you keep on the connections open to
+        them. Add your own in a table&apos;s structure.
+      </p>
+      <div className="flex min-h-0 flex-col gap-4 overflow-y-auto">
+        {notes.isPending ? (
+          <p className="text-faint text-sm">Reading the notes…</p>
+        ) : notes.isError ? (
+          <div role="alert" className="alert alert-soft alert-error text-sm">
+            <span>{describeError(notes.error)}</span>
+          </div>
+        ) : notes.data.length === 0 ? (
+          <p className="text-faint text-sm">No notes yet.</p>
+        ) : (
+          <>
+            <Group title="Suggested by agents" notes={suggested} />
+            <Group title="Kept" notes={kept} />
+          </>
+        )}
       </div>
-      <form method="dialog" className="modal-backdrop">
-        <button type="submit">Close</button>
-      </form>
-    </dialog>
+      <div className="modal-action">
+        <button
+          type="button"
+          className="btn btn-sm btn-ghost"
+          onClick={() => dialog.current?.close()}
+        >
+          Close
+        </button>
+      </div>
+    </Modal>
   );
 }
 

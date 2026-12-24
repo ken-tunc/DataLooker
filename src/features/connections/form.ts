@@ -210,7 +210,6 @@ if (import.meta.vitest) {
     production: true,
     open_to_agents: true,
     agent_scan_limit: null,
-    created_at: "2026-09-20T00:00:00Z",
   };
 
   const valid: ConnectionFormValues = {

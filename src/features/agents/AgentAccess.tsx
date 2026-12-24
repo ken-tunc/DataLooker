@@ -1,6 +1,7 @@
 import { Bot, Copy, Eye } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { IconButton } from "../../components/IconButton";
+import { Modal } from "../../components/Modal";
 import { useToast } from "../../components/useToast";
 import { describeError } from "../../lib/invoke";
 import { useConnections } from "../connections/hooks";
@@ -66,10 +67,6 @@ function AgentAccessDialog({
   const access = useAgentAccess();
   const set = useSetAgentAccess();
 
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
-
   const enabled = access.data?.enabled ?? false;
   const url = access.data ? `http://127.0.0.1:${access.data.port}/mcp` : "";
 
@@ -81,58 +78,48 @@ function AgentAccessDialog({
   }
 
   return (
-    <dialog
-      ref={dialog}
-      className="modal backdrop-blur-sm"
-      aria-labelledby="agents-title"
-      onClose={onClose}
-    >
-      <div className="modal-box">
-        <h3 id="agents-title" className="text-lg font-semibold">
-          Agents
-        </h3>
-        <p className="text-muted py-2 text-sm">
-          An agent that can reach this app can list the connections open to agents and read what
-          they hold. It answers on this machine only, and only whoever presents the token.
-        </p>
-        <OpenConnections />
+    <Modal dialog={dialog} labelledBy="agents-title" onClose={onClose}>
+      <h3 id="agents-title" className="text-lg font-semibold">
+        Agents
+      </h3>
+      <p className="text-muted py-2 text-sm">
+        An agent that can reach this app can list the connections open to agents and read what they
+        hold. It answers on this machine only, and only whoever presents the token.
+      </p>
+      <OpenConnections />
 
-        <label className="flex cursor-pointer items-center gap-2 py-2">
-          <input
-            type="checkbox"
-            className="toggle toggle-sm"
-            checked={enabled}
-            disabled={access.isPending || set.isPending}
-            onChange={(event) =>
-              set.mutate(event.target.checked, {
-                onError: (error) => show(describeError(error), "error"),
-              })
-            }
-          />
-          Answer agents
-          {set.isPending && <span className="loading loading-spinner loading-xs" />}
-        </label>
+      <label className="flex cursor-pointer items-center gap-2 py-2">
+        <input
+          type="checkbox"
+          className="toggle toggle-sm"
+          checked={enabled}
+          disabled={access.isPending || set.isPending}
+          onChange={(event) =>
+            set.mutate(event.target.checked, {
+              onError: (error) => show(describeError(error), "error"),
+            })
+          }
+        />
+        Answer agents
+        {set.isPending && <span className="loading loading-spinner loading-xs" />}
+      </label>
 
-        {enabled && access.data && (
-          <div className="flex flex-col gap-2 pt-2">
-            <Handed what="Address" value={url} onCopy={copy} />
-            <Handed what="Token" value={access.data.token} onCopy={copy} secret />
-          </div>
-        )}
-
-        <SharedNow />
-        <Notes onShow={onShowNotes} />
-
-        <div className="modal-action">
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>
-            Close
-          </button>
+      {enabled && access.data && (
+        <div className="flex flex-col gap-2 pt-2">
+          <Handed what="Address" value={url} onCopy={copy} />
+          <Handed what="Token" value={access.data.token} onCopy={copy} secret />
         </div>
+      )}
+
+      <SharedNow />
+      <Notes onShow={onShowNotes} />
+
+      <div className="modal-action">
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>
+          Close
+        </button>
       </div>
-      <form method="dialog" className="modal-backdrop">
-        <button type="submit">Close</button>
-      </form>
-    </dialog>
+    </Modal>
   );
 }
 

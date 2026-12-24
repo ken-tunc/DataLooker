@@ -162,6 +162,35 @@ pub mod tests {
         )
     }
 
+    /// A new connection, open to agents, to a database that is not there. What
+    /// a test changes about it is what the test is about.
+    pub fn shop() -> SaveConnectionInput {
+        SaveConnectionInput {
+            id: None,
+            label: "Shop".into(),
+            config: DriverConfig::Postgres {
+                host: "localhost".into(),
+                // Nothing listens there.
+                port: 1,
+                database: "shop".into(),
+                username: "reader".into(),
+            },
+            secret: Some("opensesame".into()),
+            command: None,
+            command_while_selected: false,
+            production: false,
+            open_to_agents: true,
+            agent_scan_limit: None,
+            time_zone: None,
+        }
+    }
+
+    pub async fn app_with_shop() -> (App, String) {
+        let app = app().await;
+        let id = app.save_connection(shop()).await.unwrap();
+        (app, id)
+    }
+
     /// An app with one connection to `compose.yaml`'s PostgreSQL, or `None`
     /// when nothing is listening there.
     pub async fn app_reaching_postgres() -> Option<(App, String)> {
@@ -177,16 +206,9 @@ pub mod tests {
         let app = app().await;
         let id = app
             .save_connection(SaveConnectionInput {
-                id: None,
-                label: "Test".into(),
                 config,
                 secret: Some(password),
-                command: None,
-                command_while_selected: false,
-                production: false,
-                open_to_agents: true,
-                agent_scan_limit: None,
-                time_zone: None,
+                ..shop()
             })
             .await
             .expect("a connection to run against");

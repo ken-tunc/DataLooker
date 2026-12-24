@@ -20,7 +20,7 @@ import { type Bounds, type Cell, sameCell, useGridSelection } from "./selection"
 type CopyFormat = "tsv" | "headers" | "markdown" | "json";
 
 /** The rows of `result` a reader has sorted or searched, and in which order. */
-export type Arrangement = {
+type Arrangement = {
   /** Another whenever the rows are others or in another order. */
   key: string;
   /** Every row, as the connection's zone reads it. */

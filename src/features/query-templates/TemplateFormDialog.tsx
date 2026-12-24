@@ -1,5 +1,6 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, useId, useRef, useState } from "react";
 import type { QueryTemplate } from "../../bindings/QueryTemplate";
+import { Modal } from "../../components/Modal";
 import { useToast } from "../../components/useToast";
 import { describeError } from "../../lib/invoke";
 import { useSaveTemplate } from "./hooks";
@@ -21,10 +22,6 @@ export function TemplateFormDialog({ template, sql: initialSql = "", onClose }: 
   const [sql, setSql] = useState(template?.sql ?? initialSql);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
-
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (name.trim() === "" || sql.trim() === "") {
@@ -45,89 +42,74 @@ export function TemplateFormDialog({ template, sql: initialSql = "", onClose }: 
   }
 
   return (
-    <dialog
-      ref={dialog}
-      className="modal backdrop-blur-sm"
-      onClose={onClose}
-      // Closing mid-save would take the mutation's callbacks with it.
-      onCancel={(event) => {
-        if (save.isPending) event.preventDefault();
-      }}
-    >
-      <div className="modal-box w-11/12 max-w-2xl">
-        <form onSubmit={handleSubmit}>
-          <fieldset className="fieldset">
-            <legend className="fieldset-legend text-lg">
-              {template ? "Edit template" : "Save as template"}
-            </legend>
+    <Modal dialog={dialog} busy={save.isPending} className="w-11/12 max-w-2xl" onClose={onClose}>
+      <form onSubmit={handleSubmit}>
+        <fieldset className="fieldset">
+          <legend className="fieldset-legend text-lg">
+            {template ? "Edit template" : "Save as template"}
+          </legend>
 
-            <label className="label" htmlFor={`${fieldId}-name`}>
-              Name
-            </label>
-            <input
-              id={`${fieldId}-name`}
-              className="input input-sm w-full"
-              value={name}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? `${fieldId}-error` : undefined}
-              onChange={(event) => {
-                setName(event.target.value);
-                setError(null);
-              }}
-            />
+          <label className="label" htmlFor={`${fieldId}-name`}>
+            Name
+          </label>
+          <input
+            id={`${fieldId}-name`}
+            className="input input-sm w-full"
+            value={name}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? `${fieldId}-error` : undefined}
+            onChange={(event) => {
+              setName(event.target.value);
+              setError(null);
+            }}
+          />
 
-            <label className="label" htmlFor={`${fieldId}-sql`}>
-              SQL
-            </label>
-            <textarea
-              id={`${fieldId}-sql`}
-              className="textarea h-48 w-full font-mono text-sm"
-              spellCheck={false}
-              value={sql}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? `${fieldId}-error` : undefined}
-              onChange={(event) => {
-                setSql(event.target.value);
-                setError(null);
-              }}
-            />
-            <p className="label mt-0">
-              Write <code>@name</code> where a value goes. It is asked for each time the template is
-              used. Agents you let in can run your templates too, but only to read.
-            </p>
+          <label className="label" htmlFor={`${fieldId}-sql`}>
+            SQL
+          </label>
+          <textarea
+            id={`${fieldId}-sql`}
+            className="textarea h-48 w-full font-mono text-sm"
+            spellCheck={false}
+            value={sql}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? `${fieldId}-error` : undefined}
+            onChange={(event) => {
+              setSql(event.target.value);
+              setError(null);
+            }}
+          />
+          <p className="label mt-0">
+            Write <code>@name</code> where a value goes. It is asked for each time the template is
+            used. Agents you let in can run your templates too, but only to read.
+          </p>
 
-            {error && (
-              <div
-                id={`${fieldId}-error`}
-                role="alert"
-                className="alert alert-soft alert-error mt-2 text-sm"
-              >
-                <span>{error}</span>
-              </div>
-            )}
-          </fieldset>
-
-          <div className="modal-action">
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              disabled={save.isPending}
-              onClick={() => dialog.current?.close()}
+          {error && (
+            <div
+              id={`${fieldId}-error`}
+              role="alert"
+              className="alert alert-soft alert-error mt-2 text-sm"
             >
-              Cancel
-            </button>
-            <button type="submit" className="btn btn-sm btn-primary" disabled={save.isPending}>
-              {save.isPending && <span className="loading loading-spinner loading-xs" />}
-              Save
-            </button>
-          </div>
-        </form>
-      </div>
-      <form method="dialog" className="modal-backdrop">
-        <button type="submit" disabled={save.isPending}>
-          Close
-        </button>
+              <span>{error}</span>
+            </div>
+          )}
+        </fieldset>
+
+        <div className="modal-action">
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            disabled={save.isPending}
+            onClick={() => dialog.current?.close()}
+          >
+            Cancel
+          </button>
+          <button type="submit" className="btn btn-sm btn-primary" disabled={save.isPending}>
+            {save.isPending && <span className="loading loading-spinner loading-xs" />}
+            Save
+          </button>
+        </div>
       </form>
-    </dialog>
+    </Modal>
   );
 }

@@ -2,20 +2,20 @@
 //! carry messages to and from it, and the handshake that has to happen before
 //! either is of any use.
 
-use std::collections::VecDeque;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::io::BufReader;
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::{broadcast, mpsc};
 use ts_rs::TS;
 
 use super::{framing, LspRegistry};
 use crate::error::AppError;
+use crate::last_lines::LastLines;
 
 /// A server reads the whole schema before answering `initialize`.
 const HANDSHAKE: Duration = Duration::from_secs(20);
@@ -78,7 +78,8 @@ impl LspSession {
             .spawn()
             .map_err(|e| AppError::Shell(format!("{}: {e}", binary.display())))?;
 
-        let complaints = complaints_of(child.stderr.take());
+        let complaints = LastLines::new(KEPT_LINES);
+        complaints.follow(child.stderr.take());
         let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             return Err(AppError::Shell(
                 "a language server with nothing to talk over".to_string(),
@@ -224,35 +225,8 @@ where
         .unwrap_or(Value::Null))
 }
 
-/// Read rather than ignored: a server writing into a full pipe stops.
-fn complaints_of<R>(stderr: Option<R>) -> Arc<Mutex<VecDeque<String>>>
-where
-    R: AsyncRead + Unpin + Send + 'static,
-{
-    let kept = Arc::new(Mutex::new(VecDeque::new()));
-    let into = kept.clone();
-    tokio::spawn(async move {
-        let Some(stderr) = stderr else { return };
-        let mut lines = BufReader::new(stderr).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            let mut into = into.lock().unwrap();
-            if into.len() >= KEPT_LINES {
-                into.pop_front();
-            }
-            into.push_back(line);
-        }
-    });
-    kept
-}
-
-fn with_complaints(e: AppError, complaints: &Mutex<VecDeque<String>>) -> AppError {
-    let said = complaints
-        .lock()
-        .unwrap()
-        .iter()
-        .cloned()
-        .collect::<Vec<_>>()
-        .join("\n");
+fn with_complaints(e: AppError, complaints: &LastLines) -> AppError {
+    let said = complaints.text();
     if said.is_empty() {
         return e;
     }

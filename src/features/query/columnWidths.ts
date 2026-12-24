@@ -11,13 +11,13 @@ const MAX_PX = 480;
 /** Rows past this one do not change the width enough to be worth measuring. */
 const SAMPLE_ROWS = 100;
 
-export type ColumnHeader = { name: string; typeName: string };
+type ColumnHeader = { name: string; typeName: string };
 
 /**
  * Virtualized rows get no table layout from the browser, so widths come up
  * front from the widest cell in the first rows and the header.
  */
-export function columnWidths(headers: ColumnHeader[], rows: readonly unknown[][]): number[] {
+function columnWidths(headers: ColumnHeader[], rows: readonly unknown[][]): number[] {
   return headers.map((header, index) => {
     let longest = header.name.length + 1 + header.typeName.length;
     for (const row of rows.slice(0, SAMPLE_ROWS)) {
@@ -33,7 +33,7 @@ export function columnWidths(headers: ColumnHeader[], rows: readonly unknown[][]
  * Wider bounds than the guess's: a reader who drags a column narrow or wide
  * means it.
  */
-export function clampColumnWidth(px: number): number {
+function clampColumnWidth(px: number): number {
   return Math.min(Math.max(Math.round(px), 40), 1200);
 }
 
