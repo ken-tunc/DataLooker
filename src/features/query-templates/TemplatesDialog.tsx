@@ -1,7 +1,8 @@
 import { Pencil, Plus, Trash2 } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { QueryTemplate } from "../../bindings/QueryTemplate";
 import { IconButton } from "../../components/IconButton";
+import { Modal } from "../../components/Modal";
 import { useToast } from "../../components/useToast";
 import { describeError } from "../../lib/invoke";
 import { oneLine } from "../query-history/history";
@@ -17,67 +18,58 @@ export function TemplatesDialog({ onClose }: { onClose: () => void }) {
   const templates = useTemplates();
   const [editing, setEditing] = useState<Editing>(null);
 
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
-
   return (
     <>
-      <dialog
-        ref={dialog}
-        className="modal backdrop-blur-sm"
-        aria-labelledby={heading}
+      <Modal
+        dialog={dialog}
+        labelledBy={heading}
+        className="flex max-h-[80vh] w-11/12 max-w-2xl flex-col"
         onClose={onClose}
       >
-        <div className="modal-box flex max-h-[80vh] w-11/12 max-w-2xl flex-col">
-          <div className="flex items-center gap-2">
-            <h3 id={heading} className="text-lg font-semibold">
-              Templates
-            </h3>
-            <span className="grow" />
-            <IconButton
-              icon={Plus}
-              label="New template"
-              onClick={() => setEditing({ template: null })}
-            />
-          </div>
-
-          <div className="mt-3 min-h-0 overflow-y-auto">
-            {templates.isPending ? (
-              <p className="text-faint text-sm">Reading the templates…</p>
-            ) : templates.isError ? (
-              <div role="alert" className="alert alert-soft alert-error text-sm">
-                <span>{describeError(templates.error)}</span>
-              </div>
-            ) : templates.data.length === 0 ? (
-              <p className="text-faint text-sm">No templates yet.</p>
-            ) : (
-              <ul className="list">
-                {templates.data.map((template) => (
-                  <Row
-                    key={template.id}
-                    template={template}
-                    onEdit={() => setEditing({ template })}
-                  />
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div className="modal-action">
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={() => dialog.current?.close()}
-            >
-              Close
-            </button>
-          </div>
+        <div className="flex items-center gap-2">
+          <h3 id={heading} className="text-lg font-semibold">
+            Templates
+          </h3>
+          <span className="grow" />
+          <IconButton
+            icon={Plus}
+            label="New template"
+            onClick={() => setEditing({ template: null })}
+          />
         </div>
-        <form method="dialog" className="modal-backdrop">
-          <button type="submit">Close</button>
-        </form>
-      </dialog>
+
+        <div className="mt-3 min-h-0 overflow-y-auto">
+          {templates.isPending ? (
+            <p className="text-faint text-sm">Reading the templates…</p>
+          ) : templates.isError ? (
+            <div role="alert" className="alert alert-soft alert-error text-sm">
+              <span>{describeError(templates.error)}</span>
+            </div>
+          ) : templates.data.length === 0 ? (
+            <p className="text-faint text-sm">No templates yet.</p>
+          ) : (
+            <ul className="list">
+              {templates.data.map((template) => (
+                <Row
+                  key={template.id}
+                  template={template}
+                  onEdit={() => setEditing({ template })}
+                />
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="modal-action">
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={() => dialog.current?.close()}
+          >
+            Close
+          </button>
+        </div>
+      </Modal>
 
       {/* Beside the list, not in it: React hands a dialog's close to the
           dialogs around it, and the form closing would close the list too. */}

@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef } from "react";
+import { useId, useRef } from "react";
 import type { Hazard } from "../../bindings/Hazard";
 import type { Risk } from "../../bindings/Risk";
+import { Modal } from "../../components/Modal";
 import { SqlText } from "../../components/SqlText";
 
 type Props = {
@@ -15,58 +16,44 @@ export function RiskDialog({ risks, onRun, onClose }: Props) {
   const heading = useId();
   const statements = byStatement(risks);
 
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
-
   return (
-    <dialog
-      ref={dialog}
-      className="modal backdrop-blur-sm"
-      aria-labelledby={heading}
-      onClose={onClose}
-    >
-      <div className="modal-box max-w-2xl">
-        <h3 id={heading} className="text-lg font-semibold">
-          Run {statements.length === 1 ? "this statement" : "these statements"}?
-        </h3>
-        <ul className="flex max-h-96 flex-col gap-3 overflow-y-auto py-4">
-          {statements.map(([statement, sentences]) => (
-            <li key={statement} className="flex flex-col gap-1">
-              {sentences.map((said) => (
-                <p key={said} className="text-sm">
-                  {said}
-                </p>
-              ))}
-              <SqlText className="max-h-32">{statement}</SqlText>
-            </li>
-          ))}
-        </ul>
-        <div className="modal-action">
-          <button
-            type="button"
-            className="btn btn-sm btn-ghost"
-            autoFocus
-            onClick={() => dialog.current?.close()}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-error"
-            onClick={() => {
-              onRun();
-              dialog.current?.close();
-            }}
-          >
-            Run
-          </button>
-        </div>
+    <Modal dialog={dialog} labelledBy={heading} className="max-w-2xl" onClose={onClose}>
+      <h3 id={heading} className="text-lg font-semibold">
+        Run {statements.length === 1 ? "this statement" : "these statements"}?
+      </h3>
+      <ul className="flex max-h-96 flex-col gap-3 overflow-y-auto py-4">
+        {statements.map(([statement, sentences]) => (
+          <li key={statement} className="flex flex-col gap-1">
+            {sentences.map((said) => (
+              <p key={said} className="text-sm">
+                {said}
+              </p>
+            ))}
+            <SqlText className="max-h-32">{statement}</SqlText>
+          </li>
+        ))}
+      </ul>
+      <div className="modal-action">
+        <button
+          type="button"
+          className="btn btn-sm btn-ghost"
+          autoFocus
+          onClick={() => dialog.current?.close()}
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm btn-error"
+          onClick={() => {
+            onRun();
+            dialog.current?.close();
+          }}
+        >
+          Run
+        </button>
       </div>
-      <form method="dialog" className="modal-backdrop">
-        <button type="submit">Close</button>
-      </form>
-    </dialog>
+    </Modal>
   );
 }
 

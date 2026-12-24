@@ -1,7 +1,8 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, useId, useRef, useState } from "react";
 import type { BlankValue } from "../../bindings/BlankValue";
 import type { QueryTemplate } from "../../bindings/QueryTemplate";
 import type { ValueType } from "../../bindings/ValueType";
+import { Modal } from "../../components/Modal";
 import { SqlText } from "../../components/SqlText";
 import { describeError } from "../../lib/invoke";
 import { useDriver } from "../connections/hooks";
@@ -55,10 +56,6 @@ function Blanks({
   const [values, setValues] = useState<Record<string, BlankValue>>({});
   const [shown, setShown] = useState(false);
 
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
-
   const valueOf = (name: string) => values[name] ?? BLANK;
   const args = {
     connection_id: connectionId,
@@ -87,104 +84,99 @@ function Blanks({
   }
 
   return (
-    <dialog
-      ref={dialog}
-      className="modal backdrop-blur-sm"
-      aria-labelledby={`${fieldId}-title`}
+    <Modal
+      dialog={dialog}
+      labelledBy={`${fieldId}-title`}
+      className="w-11/12 max-w-2xl"
       onClose={onClose}
     >
-      <div className="modal-box w-11/12 max-w-2xl">
-        <form onSubmit={handleSubmit}>
-          <fieldset className="fieldset">
-            <legend id={`${fieldId}-title`} className="fieldset-legend text-lg">
-              {template.name}
-            </legend>
+      <form onSubmit={handleSubmit}>
+        <fieldset className="fieldset">
+          <legend id={`${fieldId}-title`} className="fieldset-legend text-lg">
+            {template.name}
+          </legend>
 
-            {/* The value before its type: the dialog opens on the first value,
+          {/* The value before its type: the dialog opens on the first value,
                 which is what is typed far more often than a type is changed. */}
-            <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1">
-              {names.map((name) => {
-                const value = valueOf(name);
-                const error = shown ? filled.data?.invalid[name] : null;
-                const id = `${fieldId}-${name}`;
-                return (
-                  <div key={name} className="contents">
-                    <label htmlFor={id} className="font-mono text-sm">
-                      @{name}
-                    </label>
-                    {value.type === "boolean" ? (
-                      <select
-                        id={id}
-                        className="select select-sm w-full"
-                        value={value.text === "false" ? "false" : "true"}
-                        onChange={(event) => update(name, { ...value, text: event.target.value })}
-                      >
-                        <option value="true">TRUE</option>
-                        <option value="false">FALSE</option>
-                      </select>
-                    ) : (
-                      <input
-                        id={id}
-                        className={`input input-sm w-full font-mono ${error ? "input-error" : ""}`}
-                        // What was typed is kept, should the reader switch back.
-                        disabled={value.type === "null"}
-                        value={value.type === "null" ? "NULL" : value.text}
-                        aria-invalid={error ? true : undefined}
-                        onChange={(event) => update(name, { ...value, text: event.target.value })}
-                      />
-                    )}
+          <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1">
+            {names.map((name) => {
+              const value = valueOf(name);
+              const error = shown ? filled.data?.invalid[name] : null;
+              const id = `${fieldId}-${name}`;
+              return (
+                <div key={name} className="contents">
+                  <label htmlFor={id} className="font-mono text-sm">
+                    @{name}
+                  </label>
+                  {value.type === "boolean" ? (
                     <select
-                      className="select select-sm w-28"
-                      aria-label={`Type of @${name}`}
-                      value={value.type}
-                      onChange={(event) => {
-                        const type = event.target.value as ValueType;
-                        update(name, { ...value, type });
-                      }}
+                      id={id}
+                      className="select select-sm w-full"
+                      value={value.text === "false" ? "false" : "true"}
+                      onChange={(event) => update(name, { ...value, text: event.target.value })}
                     >
-                      {TYPES.map((option) => (
-                        <option key={option.type} value={option.type}>
-                          {option.label}
-                        </option>
-                      ))}
+                      <option value="true">TRUE</option>
+                      <option value="false">FALSE</option>
                     </select>
-                    {error && (
-                      <p className="text-error col-start-2 text-xs" role="alert">
-                        {error}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {filled.data && (
-              <SqlText className="mt-3 max-h-48 overflow-y-auto">{filled.data.sql}</SqlText>
-            )}
-            {failure && (
-              <div role="alert" className="alert alert-soft alert-error mt-2 text-sm">
-                <span>{describeError(failure)}</span>
-              </div>
-            )}
-          </fieldset>
-
-          <div className="modal-action">
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={() => dialog.current?.close()}
-            >
-              Cancel
-            </button>
-            <button type="submit" className="btn btn-sm btn-primary" disabled={fill.isPending}>
-              Open in a new tab
-            </button>
+                  ) : (
+                    <input
+                      id={id}
+                      className={`input input-sm w-full font-mono ${error ? "input-error" : ""}`}
+                      // What was typed is kept, should the reader switch back.
+                      disabled={value.type === "null"}
+                      value={value.type === "null" ? "NULL" : value.text}
+                      aria-invalid={error ? true : undefined}
+                      onChange={(event) => update(name, { ...value, text: event.target.value })}
+                    />
+                  )}
+                  <select
+                    className="select select-sm w-28"
+                    aria-label={`Type of @${name}`}
+                    value={value.type}
+                    onChange={(event) => {
+                      const type = event.target.value as ValueType;
+                      update(name, { ...value, type });
+                    }}
+                  >
+                    {TYPES.map((option) => (
+                      <option key={option.type} value={option.type}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                  {error && (
+                    <p className="text-error col-start-2 text-xs" role="alert">
+                      {error}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
           </div>
-        </form>
-      </div>
-      <form method="dialog" className="modal-backdrop">
-        <button type="submit">Close</button>
+
+          {filled.data && (
+            <SqlText className="mt-3 max-h-48 overflow-y-auto">{filled.data.sql}</SqlText>
+          )}
+          {failure && (
+            <div role="alert" className="alert alert-soft alert-error mt-2 text-sm">
+              <span>{describeError(failure)}</span>
+            </div>
+          )}
+        </fieldset>
+
+        <div className="modal-action">
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={() => dialog.current?.close()}
+          >
+            Cancel
+          </button>
+          <button type="submit" className="btn btn-sm btn-primary" disabled={fill.isPending}>
+            Open in a new tab
+          </button>
+        </div>
       </form>
-    </dialog>
+    </Modal>
   );
 }
