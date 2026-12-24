@@ -155,7 +155,7 @@ impl ShellRun {
         let mut group = GroupKill(self.group);
 
         tokio::spawn(async move {
-            let (code, stopped) = tokio::select! {
+            let (ended, stopped) = tokio::select! {
                 // Quitting kills the group and drops the run at once, so both
                 // arms can be ready; `stopped` must not be decided at random.
                 biased;
@@ -163,11 +163,18 @@ impl ShellRun {
                 // the only other handle.
                 _ = stop_rx => {
                     group.now();
-                    let _ = child.wait().await;
-                    (None, true)
+                    (child.wait().await, true)
                 }
-                status = child.wait() => (status.ok().and_then(|status| status.code()), false),
+                status = child.wait() => (status, false),
             };
+            let ended = ended.ok().and_then(|status| status.code());
+            // Before `reaped`, on which a stop takes the run out: with neither
+            // to show, a tunnel still up would be nobody's. One that ended well
+            // just as it was stopped may have left something too.
+            if let (Some(0), Some((port, command))) = (ended, left) {
+                registry.leave(port, Left::new(command, for_agent));
+            }
+            let code = if stopped { None } else { ended };
             if code != Some(0) {
                 failed.cancel();
             }
@@ -192,10 +199,6 @@ impl ShellRun {
                 give_up.1.abort();
             }
 
-            if let (Some(0), Some((port, command))) = (code, left) {
-                let for_agent = for_agent.load(Ordering::Relaxed);
-                registry.leave(port, Left { command, for_agent });
-            }
             // Before announcing, so a listener that asks what is running agrees.
             registry.remove_run(&connection_id, &run_id);
             let _ = exits.send(ShellExit {

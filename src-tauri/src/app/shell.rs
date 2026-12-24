@@ -52,7 +52,7 @@ impl App {
         // take the port, may run on without it.
         if let Some(port) = port {
             let left = self.shells.left_on(port);
-            if left.is_some_and(|left| left.for_agent && left.command != command) {
+            if left.is_some_and(|left| left.is_for_agent() && left.command != command) {
                 return Err(left_by_agent());
             }
         }
@@ -99,6 +99,10 @@ impl App {
             }
             if let (Some(port), Some(left)) = (port, &left) {
                 self.shells.forget_left(port, left);
+                let left = self.shells.left_on(port);
+                if left.is_some_and(|left| left.command != *command) {
+                    return Err(left_by_another());
+                }
             }
             if record.production {
                 return match address {
@@ -241,14 +245,14 @@ impl App {
             match shells.left_on(port) {
                 Some(left) if left.command == command => Ok(()),
                 Some(_) if whose == Whose::Agent => Err(left_by_another()),
-                Some(left) if left.for_agent => Err(left_by_agent()),
+                Some(left) if left.is_for_agent() => Err(left_by_agent()),
                 _ => Ok(()),
             }
         })
     }
 
     /// Nothing says when what a command left has ended, but a port that does
-    /// not answer has nothing on it.
+    /// not answer has nothing on it, once there was time for it to come up.
     async fn forget_left_if_gone(&self, config: &DriverConfig) {
         let (Some(address), Some(port)) = (address(config), local_port(config)) else {
             return;
@@ -1009,11 +1013,53 @@ mod tests {
         assert!(app.running_commands().is_empty());
         app.session(&agents).await.unwrap();
 
-        // Whoever stops what was left has the port back.
+        // Whoever stops what was left has the port back, once it cannot be
+        // something that has yet to come up.
         drop(database);
-        app.session(&readers).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while app.session(&readers).await.is_err() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
         app.run_command(&readers).await.unwrap();
         app.stop_all_commands();
+    }
+
+    #[tokio::test]
+    async fn stopping_a_command_that_has_just_ended_keeps_what_it_left() {
+        let app = app().await;
+        let database = listen(0).await;
+        let port = database.local_addr().unwrap().port();
+        // What it backgrounds holds its output open, so its watcher is still
+        // reading when the reader's command looks for the port.
+        let command = "sleep 5 & true";
+        let agents = open_to_agents(&app, port, command, false).await;
+        let readers = open_to_agents(&app, port, "sleep 121", false).await;
+        app.start(&agents, command, Some(port), true).unwrap();
+        while app.shells.left_on(port).is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(app.running_commands(), [agents.as_str()]);
+
+        refused_the_port(app.run_command(&readers).await);
+        refused_the_port(app.session(&readers).await.map(|_| ()));
+        app.stop_all_commands();
+    }
+
+    #[tokio::test]
+    async fn a_port_is_kept_for_what_a_command_left_that_is_yet_to_come_up() {
+        let app = app().await;
+        let port = free_port().await;
+        let agents = open_to_agents(&app, port, "true", false).await;
+        let others = open_to_agents(&app, port, "sleep 121", false).await;
+        leave_for_agent(&app, &agents, port).await;
+
+        refused_the_port(app.session(&others).await.map(|_| ()));
+        refused_the_port(app.run_command(&others).await);
+        refused_the_port(reach(&app, &others).await);
+        assert!(app.running_commands().is_empty());
     }
 
     #[test]

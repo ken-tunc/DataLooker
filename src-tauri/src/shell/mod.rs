@@ -5,9 +5,18 @@
 mod session;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub use session::{shell_for, GroupKill, ShellExit, ShellRun, ShellStart};
+
+/// How long after a command ended what it left may still be coming up: one that
+/// backgrounds a tunnel, or `docker compose up -d`, ends before the port answers.
+#[cfg(not(test))]
+const STILL_COMING_UP: Duration = Duration::from_secs(30);
+#[cfg(test)]
+const STILL_COMING_UP: Duration = Duration::from_secs(2);
 
 /// What is running, by connection; a connection runs one command.
 #[derive(Default)]
@@ -21,7 +30,23 @@ pub struct ShellRegistry {
 /// What a command that ended well may have left running.
 pub struct Left {
     pub command: String,
-    pub for_agent: bool,
+    /// The run's own, since the reader can ask for it until it is taken out.
+    for_agent: Arc<AtomicBool>,
+    since: Instant,
+}
+
+impl Left {
+    fn new(command: String, for_agent: Arc<AtomicBool>) -> Self {
+        Self {
+            command,
+            for_agent,
+            since: Instant::now(),
+        }
+    }
+
+    pub fn is_for_agent(&self) -> bool {
+        self.for_agent.load(Ordering::Relaxed)
+    }
 }
 
 impl ShellRegistry {
@@ -84,7 +109,7 @@ impl ShellRegistry {
                 .lock()
                 .unwrap()
                 .values()
-                .any(|left| left.for_agent)
+                .any(|left| left.is_for_agent())
     }
 
     pub fn leave(&self, port: u16, left: Left) {
@@ -96,10 +121,11 @@ impl ShellRegistry {
     }
 
     /// For a port found with nothing on it since `seen` was read. What another
-    /// command has left there meanwhile stays.
+    /// command has left there meanwhile stays, and so does what may yet come up.
     pub fn forget_left(&self, port: u16, seen: &Arc<Left>) {
         let mut left = self.left.lock().unwrap();
-        if left.get(&port).is_some_and(|left| Arc::ptr_eq(left, seen)) {
+        let same = left.get(&port).is_some_and(|left| Arc::ptr_eq(left, seen));
+        if same && seen.since.elapsed() >= STILL_COMING_UP {
             left.remove(&port);
         }
     }
@@ -161,8 +187,10 @@ mod tests {
     fn what_was_left_since_a_port_was_knocked_on_is_not_forgotten() {
         let registry = ShellRegistry::default();
         let left = || Left {
-            command: "ssh -f".into(),
-            for_agent: true,
+            since: Instant::now()
+                .checked_sub(STILL_COMING_UP)
+                .expect("a clock that has run for longer"),
+            ..Left::new("ssh -f".into(), Arc::new(AtomicBool::new(true)))
         };
         registry.leave(5432, left());
         let seen = registry.left_on(5432).unwrap();
