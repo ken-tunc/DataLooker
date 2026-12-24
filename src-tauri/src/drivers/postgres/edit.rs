@@ -6,7 +6,7 @@ use sqlx::{AssertSqlSafe, Connection, PgConnection, Row};
 use crate::drivers::postgres::quote;
 use crate::drivers::postgres::transaction;
 use crate::drivers::{DriverError, RowDelete, RowInsert, RowUpdate, TableShape, TransactionState};
-use crate::sql_text::{quote_literal, Dialect};
+use crate::sql_text::{fill, string, Dialect, Value};
 
 const SHAPE: &str = "
     SELECT a.attname AS column_name,
@@ -110,7 +110,7 @@ pub async fn apply(conn: &mut PgConnection, plan: &Plan) -> Result<u32, DriverEr
     let mut applied = 0;
 
     for statement in &plan.0 {
-        let mut query = sqlx::query(AssertSqlSafe(statement.sql.clone()));
+        let mut query = sqlx::query(AssertSqlSafe(statement.prepared()));
         for value in &statement.values {
             query = query.bind(value.clone());
         }
@@ -136,37 +136,33 @@ pub struct Edits<'a> {
     pub deletes: &'a [RowDelete],
 }
 
+/// A blank for the next of a statement's values.
+const VALUE: &str = "@value";
+
 struct Statement {
+    /// With `VALUE` where each of the values goes, in their order.
     sql: String,
     values: Vec<Option<String>>,
 }
 
 impl Statement {
-    /// Each `$n` replaced by its value as a literal, keeping the cast after it.
-    /// The statement is ours, so a `$` elsewhere can only be inside a quoted
-    /// identifier.
+    /// Each value a parameter, numbered by its place.
+    fn prepared(&self) -> String {
+        let numbers: Vec<String> = (1..=self.values.len()).map(|n| format!("${n}")).collect();
+        self.with(numbers.iter().map(|n| Value::Raw(n.as_bytes())))
+    }
+
+    /// Each value written in as a literal, keeping the cast after it.
     fn rendered(&self) -> String {
-        let mut out = String::with_capacity(self.sql.len());
-        let mut chars = self.sql.chars().peekable();
-        let mut quoted = false;
-        while let Some(c) = chars.next() {
-            if c == '"' {
-                // A doubled quote inside an identifier closes and reopens it,
-                // which leaves it quoted.
-                quoted = !quoted;
-                out.push(c);
-            } else if c == '$' && !quoted {
-                let mut digits = String::new();
-                while let Some(d) = chars.next_if(char::is_ascii_digit) {
-                    digits.push(d);
-                }
-                let index: usize = digits.parse().expect("a placeholder is numbered");
-                out.push_str(&literal(&self.values[index - 1]));
-            } else {
-                out.push(c);
-            }
-        }
-        out
+        self.with(self.values.iter().map(|value| match value {
+            Some(text) => Value::Text(text.as_bytes()),
+            None => Value::Null,
+        }))
+    }
+
+    fn with<'a>(&self, values: impl Iterator<Item = Value<'a>>) -> String {
+        let values: Vec<_> = values.collect();
+        string(fill(self.sql.as_bytes(), Dialect::Postgres, &values))
     }
 
     fn insert(shape: &TableShape, schema: &str, table: &str, insert: &RowInsert) -> Self {
@@ -188,7 +184,7 @@ impl Statement {
             .into_iter()
             .map(|(column, value)| {
                 values.push(value);
-                format!("${}::{}", values.len(), cast(shape, column))
+                format!("{VALUE}::{}", cast(shape, column))
             })
             .collect();
 
@@ -211,15 +207,14 @@ impl Statement {
             .map(|(column, value)| {
                 values.push(value);
                 format!(
-                    "{} IS NOT DISTINCT FROM ${}::{}",
+                    "{} IS NOT DISTINCT FROM {VALUE}::{}",
                     quote(column),
-                    values.len(),
                     cast(shape, column)
                 )
             })
             .collect();
         values.push(Some(delete.version.clone()));
-        matches.push(format!("xmin = ${}::xid", values.len()));
+        matches.push(format!("xmin = {VALUE}::xid"));
 
         Self {
             sql: format!(
@@ -241,7 +236,7 @@ impl Statement {
         let mut values = Vec::new();
         let mut placeholder = |column: &str, value: Option<String>| {
             values.push(value);
-            format!("${}::{}", values.len(), cast(shape, column))
+            format!("{VALUE}::{}", cast(shape, column))
         };
 
         let set: Vec<String> = sorted(&update.set)
@@ -259,7 +254,7 @@ impl Statement {
             })
             .collect();
         values.push(Some(update.version.clone()));
-        matches.push(format!("xmin = ${}::xid", values.len()));
+        matches.push(format!("xmin = {VALUE}::xid"));
 
         Self {
             sql: format!(
@@ -292,13 +287,6 @@ fn names_one_row(
         "a row is named by ({}), so nothing was saved",
         shape.primary_key.join(", ")
     )))
-}
-
-fn literal(value: &Option<String>) -> String {
-    match value {
-        Some(text) => quote_literal(text, Dialect::Postgres),
-        None => "NULL".into(),
-    }
 }
 
 /// A column the table does not have is left as text for the database to
@@ -379,7 +367,7 @@ mod tests {
         let statement = Statement::update(&shape(), "shop", "products", &update());
 
         assert_eq!(
-            statement.sql,
+            statement.prepared(),
             concat!(
                 r#"UPDATE "shop"."products" SET "price" = $1::numeric(10,2)"#,
                 r#" WHERE "id" IS NOT DISTINCT FROM $2::bigint AND xmin = $3::xid"#
@@ -405,9 +393,9 @@ mod tests {
         let statement = Statement::update(&shape(), "shop", "products", &update);
 
         assert!(
-            statement.sql.contains(r#""name" = $1::text"#),
+            statement.prepared().contains(r#""name" = $1::text"#),
             "{}",
-            statement.sql
+            statement.prepared()
         );
         assert_eq!(statement.values[0], None);
     }
@@ -421,7 +409,7 @@ mod tests {
         let statement = Statement::insert(&shape(), "shop", "products", &insert);
 
         assert_eq!(
-            statement.sql,
+            statement.prepared(),
             concat!(
                 r#"INSERT INTO "shop"."products" ("name", "price")"#,
                 r#" VALUES ($1::text, $2::numeric(10,2))"#
@@ -439,7 +427,7 @@ mod tests {
         let statement = Statement::insert(&shape(), "shop", "products", &insert);
 
         assert_eq!(
-            statement.sql,
+            statement.prepared(),
             r#"INSERT INTO "shop"."products" DEFAULT VALUES"#
         );
         assert!(statement.values.is_empty());
@@ -455,7 +443,7 @@ mod tests {
         let statement = Statement::delete(&shape(), "shop", "products", &delete);
 
         assert_eq!(
-            statement.sql,
+            statement.prepared(),
             concat!(
                 r#"DELETE FROM "shop"."products""#,
                 r#" WHERE "id" IS NOT DISTINCT FROM $1::bigint AND xmin = $2::xid"#
@@ -497,23 +485,24 @@ mod tests {
     }
 
     #[test]
-    fn a_placeholder_is_read_whole_and_never_inside_a_name() {
-        let statement = Statement {
-            sql: r#"UPDATE "t" SET "a$1" = $1::text, "b""$2" = $10::text WHERE x = $2::text"#
-                .into(),
-            values: (1..=10).map(|n| Some(n.to_string())).collect(),
+    fn a_value_is_never_written_inside_a_name_that_looks_like_its_blank() {
+        let table = r#"a"@value"#;
+        let insert = RowInsert {
+            values: HashMap::from([
+                ("@value".into(), Some(r"C:\temp's @value".into())),
+                ("b".into(), None),
+            ]),
         };
+        let statement = Statement::insert(&shape(), "s", table, &insert);
 
         assert_eq!(
-            statement.rendered(),
-            r#"UPDATE "t" SET "a$1" = '1'::text, "b""$2" = '10'::text WHERE x = '2'::text"#
+            statement.prepared(),
+            r#"INSERT INTO "s"."a""@value" ("@value", "b") VALUES ($1::text, $2::text)"#
         );
-    }
-
-    #[test]
-    fn a_literal_escapes_backslashes_and_doubles_quotes() {
-        assert_eq!(literal(&Some(r"C:\temp's".into())), r"E'C:\\temp''s'");
-        assert_eq!(literal(&None), "NULL");
+        assert_eq!(
+            statement.rendered(),
+            r#"INSERT INTO "s"."a""@value" ("@value", "b") VALUES (E'C:\\temp''s @value'::text, NULL::text)"#
+        );
     }
 
     #[test]
@@ -526,9 +515,9 @@ mod tests {
         let statement = Statement::update(&shape(), "shop", "products", &update);
 
         assert!(
-            statement.sql.contains(r#""nope" = $1::text"#),
+            statement.prepared().contains(r#""nope" = $1::text"#),
             "{}",
-            statement.sql
+            statement.prepared()
         );
     }
 }
