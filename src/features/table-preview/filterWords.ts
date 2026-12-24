@@ -1,6 +1,7 @@
 import type { QueryColumn } from "../../bindings/QueryColumn";
 import type { Suggestions } from "../../components/SqlInput";
 import type { DriverKind } from "../connections/driver";
+import { unquoted } from "./unquoted";
 
 /**
  * What a predicate is made of. A filter is one expression, so the words that
@@ -105,22 +106,7 @@ function quoted(name: string, dialect: DriverKind | undefined): string {
  * or in a number.
  */
 function wordStart(text: string, cursor: number, dialect: DriverKind | undefined): number | null {
-  let quote: string | null = null;
-  let escaped = false;
-  for (const char of text.slice(0, cursor)) {
-    if (quote === null) {
-      if (char === "'" || char === '"' || char === "`") quote = char;
-    } else if (escaped) {
-      escaped = false;
-    } else if (char === "\\" && dialect === "bigquery") {
-      // GoogleSQL escapes a quote inside a string with a backslash.
-      escaped = true;
-    } else if (char === quote) {
-      // A doubled quote closes and reopens, which comes to the same.
-      quote = null;
-    }
-  }
-  if (quote !== null) return null;
+  if (unquoted(text.slice(0, cursor), dialect).open) return null;
 
   let start = cursor;
   while (start > 0 && WORD.test(text[start - 1] ?? "")) start -= 1;

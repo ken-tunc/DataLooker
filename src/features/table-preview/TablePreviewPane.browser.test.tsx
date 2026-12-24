@@ -447,6 +447,60 @@ describe("TablePreviewPane", () => {
     expect(onView).toHaveBeenCalledWith({ filter: "id > 1 AND not" });
   });
 
+  it("closes a bracket as it is typed, and undoes it as one edit", async () => {
+    const { screen, onView } = await preview();
+    await expect.element(screen.getByText("Ada")).toBeVisible();
+    const filter = screen.getByRole("combobox", { name: "Filter" });
+
+    await filter.click();
+    await userEvent.keyboard("id IN (");
+    await expect.element(filter).toHaveValue("id IN ()");
+    await userEvent.keyboard("{Backspace}");
+    await expect.element(filter).toHaveValue("id IN ");
+    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+    await expect.element(filter).toHaveValue("id IN ()");
+    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+    await expect.element(filter).toHaveValue("id IN ");
+
+    // A word is still completed in front of the closer, which is then typed over.
+    await userEvent.keyboard("(na");
+    await expect.element(screen.getByRole("option", { name: /^name/ })).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(filter).toHaveValue("id IN (name)");
+    await userEvent.keyboard(") {Enter}");
+    expect(onView).toHaveBeenCalledWith({ filter: "id IN (name) " });
+  });
+
+  it("submits on an Enter pressed before the closer typed over is released", async () => {
+    const { screen, onView } = await preview();
+    await expect.element(screen.getByText("Ada")).toBeVisible();
+    const filter = screen.getByRole("combobox", { name: "Filter" });
+
+    await filter.click();
+    await userEvent.keyboard("(na");
+    await expect.element(screen.getByRole("option", { name: /^name/ })).toBeVisible();
+    await userEvent.keyboard("{)>}{Enter}{/)}");
+    await expect.element(filter).toHaveValue("(na)");
+    expect(onView).toHaveBeenCalledWith({ filter: "(na)" });
+  });
+
+  it("leaves a bracket the input method is taking to it", async () => {
+    const { screen } = await preview();
+    await expect.element(screen.getByText("Ada")).toBeVisible();
+    const filter = screen.getByRole("combobox", { name: "Filter" });
+
+    await filter.click();
+    const key = new KeyboardEvent("keydown", {
+      key: "(",
+      keyCode: 229,
+      bubbles: true,
+      cancelable: true,
+    });
+    filter.element().dispatchEvent(key);
+    expect(key.defaultPrevented).toBe(false);
+    await expect.element(filter).toHaveValue("");
+  });
+
   it("closes the suggestions when the caret moves away", async () => {
     const { screen } = await preview();
     await expect.element(screen.getByText("Ada")).toBeVisible();

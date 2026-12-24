@@ -46,6 +46,9 @@ export type Suggestions = {
   whole?: boolean;
 };
 
+/** Text put in place of what is between `from` and `to`, and where the caret goes. */
+export type Edit = { from: number; to: number; insert: string; cursor: number };
+
 type Props = {
   /** The input's accessible name: the coloured copy is hidden from readers. */
   label: string;
@@ -58,6 +61,8 @@ type Props = {
    * the input offers nothing.
    */
   suggest?: (text: string, cursor: number, explicit: boolean) => Suggestions | null;
+  /** What a key does here instead of what it always does, or null for that. */
+  edit?: (text: string, cursor: number, key: string) => Edit | null;
 };
 
 /**
@@ -65,7 +70,7 @@ type Props = {
  * over a coloured copy, so the caret, selection and editing stay the browser's.
  * Suggestions open below it as a list the input keeps the keyboard for.
  */
-export function SqlInput({ label, value, onChange, placeholder, className, suggest }: Props) {
+export function SqlInput({ label, value, onChange, placeholder, className, suggest, edit }: Props) {
   const [colorize, setColorize] = useState<Colorizer | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const overlay = useRef<HTMLSpanElement>(null);
@@ -136,14 +141,38 @@ export function SqlInput({ label, value, onChange, placeholder, className, sugge
     onChange(before + value.slice(asked.cursor));
   }
 
+  /** Whether the key was one `edit` answers for. */
+  function editByKey(event: KeyboardEvent<HTMLInputElement>): boolean {
+    const field = event.currentTarget;
+    const { selectionStart, selectionEnd } = field;
+    // ⌘⌫ and ⌥⌫ take more than a character, and a selection is replaced whole.
+    if (event.metaKey || event.ctrlKey || (event.altKey && event.key === "Backspace")) return false;
+    if (selectionStart === null || selectionStart !== selectionEnd) return false;
+    const change = edit?.(value, selectionStart, event.key);
+    if (!change) return false;
+    event.preventDefault();
+    // Moving the caret alone closes the list only once the key is released, and
+    // an Enter before that would accept a word. An edit asks again by itself.
+    setAsked(null);
+    if (change.from !== change.to || change.insert !== "") {
+      field.setSelectionRange(change.from, change.to);
+      // Deprecated, but the only edit from a script that ⌘Z can undo.
+      document.execCommand(change.insert === "" ? "delete" : "insertText", false, change.insert);
+    }
+    field.setSelectionRange(change.cursor, change.cursor);
+    return true;
+  }
+
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    // A key that composes a character belongs to the input method.
-    if (event.nativeEvent.isComposing) return;
+    // A key that composes a character belongs to the input method. WebKit marks
+    // the key that starts or ends a composition only with the code 229.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.ctrlKey && event.key === " " && suggest) {
       event.preventDefault();
       open(true);
       return;
     }
+    if (editByKey(event)) return;
     if (options.length === 0) return;
     const step = stepFor(event);
     if (step !== 0) {
