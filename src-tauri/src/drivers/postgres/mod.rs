@@ -26,6 +26,7 @@ pub use crate::drivers::postgres::edit::{Edits, Plan};
 pub use crate::drivers::postgres::explain::statement as explain_statement;
 pub(crate) use crate::drivers::postgres::hidden::gone;
 pub use crate::drivers::postgres::risks::risks;
+pub use crate::drivers::postgres::value::quote_element;
 use crate::drivers::{
     Column, DriverError, Index, Preview, QueryPlan, QueryResult, SchemaDiagram, SchemaTree,
     TableDefinition, TableKeys, TablePage, TableShape, TransactionState, Trial,
@@ -433,7 +434,7 @@ pub fn select_all(schema: &str, table: &str) -> String {
     format!("SELECT * FROM {}.{}", quote(schema), quote(table))
 }
 
-fn quote(identifier: &str) -> String {
+pub fn quote(identifier: &str) -> String {
     quote_name(identifier, Dialect::Postgres)
 }
 

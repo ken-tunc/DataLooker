@@ -1,10 +1,13 @@
 import { ChevronLeft, ChevronRight, Funnel, History, Minus, Plus, RotateCw } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
+import type { KeyCondition } from "../../bindings/KeyCondition";
 import type { QueryColumn } from "../../bindings/QueryColumn";
 import { EmptyState } from "../../components/EmptyState";
 import { IconButton } from "../../components/IconButton";
 import { SqlInput } from "../../components/SqlInput";
 import { ViewSwitch } from "../../components/ViewSwitch";
+import { useToast } from "../../components/useToast";
+import { keyFilter } from "../../lib/commands";
 import { describeError, IpcError } from "../../lib/invoke";
 import { useDriver, useTimeZone } from "../connections/hooks";
 import { filterSuggestions } from "./filterWords";
@@ -66,6 +69,14 @@ export function TablePreviewPane({
     shape.error instanceof IpcError && shape.error.kind === "Unsupported"
       ? shape.error.message
       : null;
+
+  const { show } = useToast();
+  function follow(schema: string, table: string, conditions: KeyCondition[]) {
+    keyFilter(conditions).then(
+      (filter) => onOpenRows(schema, table, filter),
+      (error: unknown) => show(`Not followed: ${describeError(error)}`, "error"),
+    );
+  }
 
   const preview = useTablePreview(connectionId, tab, editable, rowsShown && !shape.isPending);
   const { refresh, refreshing } = useRefreshTable(connectionId, tab.schema, tab.table);
@@ -326,7 +337,7 @@ export function TablePreviewPane({
                 onSelectRow={selectRow}
                 editing={grid}
                 isNew={isNew}
-                relations={keys.data && gridRelations(keys.data, shown.columns, onOpenRows)}
+                relations={keys.data && gridRelations(keys.data, shown.columns, follow)}
                 connectionId={connectionId}
                 table={{ schema: tab.schema, table: tab.table }}
                 asOf={readAsOf}

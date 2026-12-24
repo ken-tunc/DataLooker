@@ -247,6 +247,8 @@ describe("AppShell", () => {
           table === "orders"
             ? { primary_key: [], foreign_keys: [toPeople], referenced_by: [] }
             : { primary_key: [], foreign_keys: [], referenced_by: [toPeople] },
+        key_filter: ({ conditions }) =>
+          conditions.map(({ column: name, value }) => `"${name}" = ${String(value)}`).join(" AND "),
       });
       await shown.screen.getByRole("button", { name: "Local", exact: true }).click();
       await expect.poll(shown.titles).toEqual(["shop.orders"]);

@@ -2,12 +2,13 @@ use std::sync::Arc;
 
 use tauri::State;
 
+use crate::app::row_sql::InsertInput;
 use crate::app::statements::StatementSpan;
 use crate::app::syntax::SyntaxError;
 use crate::app::App;
 use crate::commands::{
     CancelQueryArgs, CheckSyntaxArgs, ConnectionArgs, EstimateQueryArgs, ExecuteQueryArgs,
-    ExplainQueryArgs, SplitStatementsArgs, StatementRisksArgs,
+    ExplainQueryArgs, KeyFilterArgs, SplitStatementsArgs, StatementRisksArgs,
 };
 use crate::db::history::HistoryEntry;
 use crate::drivers::bigquery::Estimate;
@@ -89,6 +90,20 @@ pub async fn split_statements(
     app: State<'_, Arc<App>>,
 ) -> Result<Vec<StatementSpan>, AppError> {
     Ok(app.split_statements(&args.sql))
+}
+
+/// Async for the same reason as `check_syntax`.
+#[tauri::command]
+pub async fn insert_statement(
+    args: InsertInput,
+    app: State<'_, Arc<App>>,
+) -> Result<String, AppError> {
+    Ok(app.insert_statement(&args))
+}
+
+#[tauri::command]
+pub async fn key_filter(args: KeyFilterArgs, app: State<'_, Arc<App>>) -> Result<String, AppError> {
+    Ok(app.key_filter(&args.conditions))
 }
 
 #[tauri::command]

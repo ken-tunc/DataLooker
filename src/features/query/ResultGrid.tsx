@@ -2,22 +2,14 @@ import { type KeyboardEvent, useEffect, useEffectEvent, useState } from "react";
 import type { CellsSource } from "../../bindings/CellsSource";
 import type { QueryResult } from "../../bindings/QueryResult";
 import { useToast } from "../../components/useToast";
-import { saveTextFile, shareCells } from "../../lib/commands";
+import { insertStatement, saveTextFile, shareCells } from "../../lib/commands";
 import { describeError } from "../../lib/invoke";
 import { useDriver, useTimeZone } from "../connections/hooks";
 import type { ColumnSort } from "./arrange";
 import { CellPeek } from "./CellPeek";
 import { formatCell, formatCellInFull, rowsInTimeZone } from "./cell";
 import { useColumnWidths } from "./columnWidths";
-import {
-  type Block,
-  type InsertTarget,
-  toCsv,
-  toInsert,
-  toJson,
-  toMarkdown,
-  toTsv,
-} from "./export";
+import { type Block, toCsv, toJson, toMarkdown, toTsv } from "./export";
 import { GridHeader } from "./GridHeader";
 import { GridMenu, type MenuItem } from "./GridMenu";
 import { type GridEditing, GridRows } from "./GridRows";
@@ -25,7 +17,7 @@ import { useCellPeek } from "./peek";
 import type { GridRelations, Related } from "./relations";
 import { type Bounds, type Cell, sameCell, useGridSelection } from "./selection";
 
-type CopyFormat = "tsv" | "headers" | "markdown" | "json" | "insert";
+type CopyFormat = "tsv" | "headers" | "markdown" | "json";
 
 /** The rows of `result` a reader has sorted or searched, and in which order. */
 export type Arrangement = {
@@ -61,7 +53,7 @@ type Props = {
   /** Whose zone points in time are shown in. */
   connectionId: string;
   /** The table the rows are, if they are one table's. */
-  table?: InsertTarget;
+  table?: { schema: string; table: string };
   /** The point in UTC the table was read as of, or null for now. */
   asOf?: string | null;
   /** The statement the rows answer, if they are not a table's. */
@@ -166,6 +158,8 @@ export function ResultGrid({
     };
   }
 
+  const notCopied = (error: unknown) => show(`Not copied: ${describeError(error)}`, "error");
+
   function copy(format: CopyFormat) {
     if (!selection.bounds) return;
     const part = blockOf(selection.bounds);
@@ -176,11 +170,23 @@ export function ResultGrid({
       headers: () => toTsv(part, true),
       markdown: () => toMarkdown(part),
       json: () => toJson(part),
-      insert: () => (insertInto ? toInsert(insertInto, part) : ""),
     }[format]();
-    navigator.clipboard
-      .writeText(text)
-      .catch((error: unknown) => show(`Not copied: ${describeError(error)}`, "error"));
+    navigator.clipboard.writeText(text).catch(notCopied);
+  }
+
+  function copyInsert(into: { schema: string; table: string }) {
+    if (!selection.bounds) return;
+    const { columns, rows: cells, typed = [] } = blockOf(selection.bounds);
+    // Handed over before it is written: WebKit lets a page copy only while it
+    // answers the reader's click, which waiting for the backend would outlast.
+    const text = insertStatement({ ...into, columns, rows: cells, typed }).then(
+      (sql) => new Blob([sql], { type: "text/plain" }),
+    );
+    // The backend's own reason, where the clipboard would only say it got nothing.
+    Promise.all([
+      text,
+      navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]),
+    ]).catch(notCopied);
   }
 
   const source: CellsSource | null = table
@@ -260,7 +266,7 @@ export function ResultGrid({
     { label: "Copy with headers", run: () => copy("headers") },
     { label: "Copy as Markdown", run: () => copy("markdown") },
     { label: "Copy as JSON", run: () => copy("json") },
-    ...(insertInto ? [{ label: "Copy as INSERT", run: () => copy("insert") }] : []),
+    ...(insertInto ? [{ label: "Copy as INSERT", run: () => copyInsert(insertInto) }] : []),
     ...(source
       ? ["divider" as const, { label: "Share with agents", run: () => void share(source) }]
       : []),

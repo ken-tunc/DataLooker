@@ -13,6 +13,7 @@ pub mod notes;
 pub mod preview;
 mod query;
 mod risks;
+pub mod row_sql;
 mod schema;
 pub mod sharing;
 pub mod shell;
