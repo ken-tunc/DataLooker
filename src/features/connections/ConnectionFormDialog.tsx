@@ -376,7 +376,9 @@ function Field({
       {error ? (
         <p className="validator-hint text-error visible mt-0">{error}</p>
       ) : (
-        hint && <p className="label mt-0">{hint}</p>
+        // daisyUI's label keeps to one line, and a hint is longer than the
+        // dialog is wide.
+        hint && <p className="label mt-0 block whitespace-normal">{hint}</p>
       )}
     </>
   );
