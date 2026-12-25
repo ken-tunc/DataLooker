@@ -253,7 +253,7 @@ impl App {
 
     /// Nothing says when what a command left has ended, but a port that does
     /// not answer has nothing on it, once there was time for it to come up.
-    async fn forget_left_if_gone(&self, config: &DriverConfig) {
+    pub(super) async fn forget_left_if_gone(&self, config: &DriverConfig) {
         let (Some(address), Some(port)) = (address(config), local_port(config)) else {
             return;
         };
@@ -263,6 +263,24 @@ impl App {
         if !address.answers().await {
             self.shells.forget_left(port, &left);
         }
+    }
+
+    /// Refuses a connection whose command has yet to make its database
+    /// reachable. For a language server, which starts without a database all
+    /// the same and then never looks for one again.
+    pub(super) async fn command_reached_database(
+        &self,
+        record: &ConnectionRecord,
+    ) -> Result<(), AppError> {
+        let (Some(_), Some(address)) = (&record.command, address(&record.config)) else {
+            return Ok(());
+        };
+        if address.answers().await {
+            return Ok(());
+        }
+        Err(AppError::Database(
+            "the database cannot be reached yet; run this connection's command".into(),
+        ))
     }
 
     /// For an app on its way out, synchronously: the runtime is going, and a
@@ -383,6 +401,8 @@ mod tests {
     use crate::app::tests::{app, shop};
     use crate::db::connection::DriverConfig;
     use crate::drivers::postgres::testing;
+    use crate::lsp::server::{self, Server};
+    use std::path::Path;
 
     async fn connection_running(command: Option<&str>) -> (App, String) {
         let app = app().await;
@@ -966,6 +986,60 @@ mod tests {
             tunnel.abort();
             refused_the_port(outcome);
         }
+    }
+
+    #[tokio::test]
+    async fn no_language_server_reads_what_another_connection_forwards() {
+        let app = app().await;
+        let port = free_port().await;
+        let other = open_to_agents(&app, port, "sleep 120", false).await;
+        let id = open_to_agents(&app, port, "sleep 121", false).await;
+
+        for for_agent in [false, true] {
+            app.start(&other, "sleep 120", Some(port), for_agent)
+                .unwrap();
+            refused_the_port(app.start_language_server(&id).await);
+            app.stop_command(&other).await;
+        }
+
+        // The port is free, but this connection's own tunnel is not up: a
+        // server started now would have no names to offer, and be kept.
+        let outcome = app.start_language_server(&id).await;
+        assert!(matches!(outcome, Err(AppError::Database(_))), "{outcome:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_language_server_that_met_another_tunnel_while_starting_is_not_kept() {
+        if testing::session_or_skip().await.is_none() {
+            return;
+        }
+        if let Err(e) = server::find(Server::Sqls, Path::new("/nowhere")).await {
+            eprintln!("skipping: {e}");
+            return;
+        }
+        let app = Arc::new(app().await);
+        let listener = listen(0).await;
+        let port = listener.local_addr().unwrap().port();
+        let other = behind_a_tunnel(&app, port, "sleep 120").await;
+        let id = behind_a_tunnel(&app, port, "sleep 121").await;
+        let tunnel = tokio::spawn({
+            let app = Arc::clone(&app);
+            async move {
+                // The first to connect only knocks; the server comes after it.
+                drop(listener.accept().await.unwrap());
+                let _ = tunnel_once(listener, move || {
+                    app.start(&other, "sleep 120", Some(port), false).unwrap();
+                })
+                .await;
+            }
+        });
+
+        let outcome = app.start_language_server(&id).await;
+
+        app.stop_all_commands();
+        tunnel.abort();
+        refused_the_port(outcome);
+        assert!(app.send_to_language_server(&id, "{}".into()).is_err());
     }
 
     #[tokio::test]

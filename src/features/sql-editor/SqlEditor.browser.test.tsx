@@ -243,6 +243,35 @@ describe("SqlEditor completion", () => {
     );
     expect(ipc.calls.map((call) => call.command)).not.toContain("send_to_language_server");
   });
+
+  it.each([
+    ["another connection's tunnel is out of the way", "Conflict"],
+    ["this connection's own tunnel is up", "Database"],
+  ])("asks again once %s", async (_, kind) => {
+    const { replies, listenWith } = server();
+    let refused = true;
+    const made = await editor(
+      {
+        ...replies,
+        start_language_server: () => {
+          if (refused) throw { kind, message: "not through this port" };
+          return {};
+        },
+      },
+      "SELECT * FROM",
+    );
+    listenWith(made.ipc);
+    await typing(" ord");
+    await vi.waitFor(() =>
+      expect(made.ipc.calls.map((call) => call.command)).toContain("start_language_server"),
+    );
+    expect(page.getByRole("option").elements()).toEqual([]);
+
+    refused = false;
+    await typing(" ord");
+    await expect.element(page.getByRole("option")).toBeVisible();
+  });
+
   it("starts no server for a tab nothing is asked about", async () => {
     const { replies } = server();
     const { ipc } = await editor(replies, "SELECT 1");
