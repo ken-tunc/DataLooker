@@ -1,6 +1,7 @@
 import type { LspMessage } from "../../bindings/LspMessage";
 import { sendToLanguageServer, startLanguageServer } from "../commands";
 import { subscribe } from "../events";
+import { IpcError } from "../invoke";
 
 /** What a server offers at a position, as much of one as this editor reads. */
 export type CompletionItem = {
@@ -53,7 +54,8 @@ function create(connectionId: string): LanguageClient {
   const waiting = new Map<number, (result: unknown) => void>();
   let nextId = 1;
   /** The one attempt to start a server; null before the first ask and after a
-   * server ends. A failure is not retried on every keystroke. */
+   * server ends or a refusal that will pass. Any other failure is not retried
+   * on every keystroke. */
   let starting: Promise<boolean> | null = null;
   /** One message at a time: two calls in flight could reach the server in
    * either order, such as a change before the open that made the document. */
@@ -121,12 +123,22 @@ function create(connectionId: string): LanguageClient {
 
   /** Whether there is a server, starting one if nobody has yet. */
   function ready(): Promise<boolean> {
-    starting ??= startLanguageServer(connectionId).then(
+    if (starting !== null) return starting;
+    const attempt: Promise<boolean> = startLanguageServer(connectionId).then(
       () => true,
-      // No server installed: no completion.
-      () => false,
+      (error: unknown) => {
+        // Another connection's tunnel is in the way, this one's is not up yet,
+        // or this one was being saved. Each passes without anyone saying so
+        // here, so the next request asks again. Any other failure, such as no
+        // server installed, leaves the editor without completion.
+        const passing =
+          error instanceof IpcError && (error.kind === "Conflict" || error.kind === "Database");
+        if (passing && starting === attempt) starting = null;
+        return false;
+      },
     );
-    return starting;
+    starting = attempt;
+    return attempt;
   }
 
   function deliver(message: Message): Promise<boolean> {

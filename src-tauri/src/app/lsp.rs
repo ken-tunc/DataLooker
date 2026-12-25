@@ -6,6 +6,7 @@ use tokio::sync::broadcast;
 use crate::analyzer;
 use crate::app::App;
 use crate::db::connection;
+use crate::drivers::session::Whose;
 use crate::error::AppError;
 use crate::lsp::server::Server;
 use crate::lsp::{install, server};
@@ -24,6 +25,16 @@ impl App {
         let record = connection::find_by_id(&self.pool, connection_id)
             .await?
             .ok_or_else(|| AppError::NotFound(connection_id.to_string()))?;
+
+        // Held as strictly as an agent is. The reader may run a statement
+        // through another tunnel they opened themselves, but a server goes on
+        // offering what it read there once that tunnel is gone.
+        let gate = self.port_gate(&record, Whose::Agent);
+        self.forget_left_if_gone(&record.config).await;
+        // Before the slow steps, since a refused start is asked for again as
+        // the reader types.
+        gate()?;
+        self.command_reached_database(&record).await?;
         let (server, options) = server::for_connection(&record.config, || {
             self.secrets
                 .get(connection_id)?
@@ -31,7 +42,13 @@ impl App {
         })?;
         let binary = server::find(server, &self.servers()).await?;
 
-        let session = LspSession::start(connection_id, &binary, options).await?;
+        // The keychain or the reader's shell may have taken a while.
+        gate()?;
+        let started = LspSession::start(connection_id, &binary, options).await;
+        // It connects and reads the schema while starting, so only now is it
+        // settled whose database that was.
+        gate()?;
+        let session = started?;
         // Registered before `listen`, which takes it out again at the end.
         let Some(running) = self.servers.insert(Arc::clone(&session), stops) else {
             session.stop();

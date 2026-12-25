@@ -161,6 +161,12 @@ request. It is told the connection through `initializationOptions`, never a conf
 because a file with a password outlives the process that wrote it. Rust composes only
 `initialize` and otherwise forwards bytes; the client is `src/lib/lsp/client.ts`.
 
+`sqls` reads the schema as it starts and keeps it, so one that started through another
+connection's tunnel would offer that database's names long after the tunnel is gone. It is
+therefore refused while a different command holds the port, even one the reader started, and
+asked for again at the next completion. So is one asked for before the connection's own
+command has made the database reachable, since `sqls` starts without one and never looks again.
+
 BigQuery is completed by `bigquery-analyzer/`, a GoogleSQL helper. A language server would
 need credentials of its own, so the app asks BigQuery itself and the helper only reads the
 statement.
