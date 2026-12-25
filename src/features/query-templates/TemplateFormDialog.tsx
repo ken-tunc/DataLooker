@@ -79,7 +79,9 @@ export function TemplateFormDialog({ template, sql: initialSql = "", onClose }: 
               setError(null);
             }}
           />
-          <p className="label mt-0">
+          {/* daisyUI's label keeps to one line and lays its children out as a
+              row, and this is a paragraph longer than the dialog is wide. */}
+          <p className="label mt-0 block whitespace-normal">
             Write <code>@name</code> where a value goes. It is asked for each time the template is
             used. Agents you let in can run your templates too, but only to read.
           </p>

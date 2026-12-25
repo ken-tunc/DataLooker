@@ -125,6 +125,18 @@ describe("query templates", () => {
     expect(ipc.sent("save_template")).toEqual({ id: null, name: "Numbered", sql: "SELECT @n" });
   });
 
+  it("fits the form's hint in the dialog's width", async () => {
+    const { screen } = await shell();
+
+    await userEvent.keyboard("{Meta>}j{/Meta}");
+    await screen.getByRole("button", { name: "Manage templates…" }).click();
+    await screen.getByRole("button", { name: "Edit Every order" }).click();
+
+    const form = screen.getByRole("group", { name: "Edit template" });
+    const box = form.element().closest(".modal-box")!;
+    expect(box.scrollWidth).toBe(box.clientWidth);
+  });
+
   it("says in the form when the name is taken", async () => {
     const { screen } = await shell({
       save_template: () => {

@@ -318,6 +318,18 @@ describe("a connection's command", () => {
   });
 });
 
+describe("the connection form", () => {
+  it.each(["PostgreSQL", "BigQuery"])("fits %s's fields and hints in its width", async (driver) => {
+    const { screen } = await sidebar({ list_connections: [] });
+
+    await screen.getByRole("button", { name: "New connection" }).click();
+    await screen.getByLabelText("Driver").selectOptions(driver);
+
+    const box = screen.getByRole("dialog").element().querySelector(".modal-box")!;
+    expect(box.scrollWidth).toBe(box.clientWidth);
+  });
+});
+
 describe("a connection of another kind", () => {
   it("asks for what BigQuery needs, and sends that", async () => {
     const { ipc, screen } = await sidebar({ list_connections: [], save_connection: "id-9" });
