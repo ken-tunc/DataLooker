@@ -92,7 +92,7 @@ publishes `v<version>`. See `.github/workflows/release.yml`.
 
 Requirements:
 
-- macOS (CI runs the tests on Linux)
+- macOS, or Linux for all but the keychain and the bundle (see below)
 - [Vite+](https://viteplus.dev/) — `curl -fsSL https://vite.plus | bash`. The `vp` CLI
   installs the Node.js and pnpm versions pinned in `package.json`.
 - Rust, pinned in `rust-toolchain.toml`
@@ -105,6 +105,10 @@ vp install
 npx skills experimental_install   # agent skills pinned in skills-lock.json
 vp run tauri dev
 ```
+
+On Linux, install what the `rust` job in `.github/workflows/ci.yml` does. A debug build
+keeps passwords in memory until it exits, there being no keychain, and a release build
+refuses to start. Without a display, `xvfb-run vp run tauri dev` opens the window.
 
 ### Demo database
 
@@ -125,6 +129,9 @@ docker compose up -d --wait           # PostgreSQL for the live tests
 cd src-tauri && cargo test            # backend
 ../scripts/verify.sh                  # proofs, with a Verus it fetches
 ```
+
+Where Playwright's own Chromium cannot be downloaded, `DATALOOKER_TEST_CHROMIUM` names
+another for the browser tests.
 
 Tests that need a PostgreSQL skip themselves when none is listening. The BigQuery ones
 need a real project, reached with your Application Default Credentials, and skip unless
