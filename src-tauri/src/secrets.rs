@@ -168,7 +168,16 @@ fn register_default_store() -> Result<(), AppError> {
     Ok(())
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Forgets everything at exit, which is enough to open the window on a Linux
+/// machine that develops the app and too little for anyone to rely on: a release
+/// build refuses instead.
+#[cfg(all(not(target_os = "macos"), debug_assertions))]
+fn register_default_store() -> Result<(), AppError> {
+    keyring_core::set_default_store(keyring_core::mock::Store::new()?);
+    Ok(())
+}
+
+#[cfg(all(not(target_os = "macos"), not(debug_assertions)))]
 fn register_default_store() -> Result<(), AppError> {
     Err(AppError::Secret(
         "no credential store for this platform".into(),

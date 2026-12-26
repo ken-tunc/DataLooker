@@ -28,7 +28,11 @@ export default defineConfig({
           setupFiles: ["src/test/setup.ts"],
           browser: {
             enabled: true,
-            provider: playwright(),
+            // A machine that cannot download the Chromium this Playwright asks for
+            // names the one it has.
+            provider: playwright({
+              launchOptions: { executablePath: process.env.DATALOOKER_TEST_CHROMIUM },
+            }),
             headless: true,
             // The window `tauri.conf.json` opens, rather than a phone's.
             instances: [{ browser: "chromium", viewport: { width: 1280, height: 800 } }],
